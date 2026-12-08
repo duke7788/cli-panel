@@ -50,11 +50,6 @@ Claude 執行 `codex exec` 或 `agy -p` 時，cli-panel 的狀態列會自動出
 * **分工**：使用者要求製圖時，預設交給 Codex；指定 agy 或 Gemini 時交給 agy，指定 Codex 或 GPT 時交給 Codex。
 * **輸出位置**：在提示中指定位於目前工作資料夾內的輸出路徑。
 * **存檔權限**：Codex 要加 `--sandbox workspace-write`；agy 不需額外加權限參數。
-
-### cli-panel 狀態列與側邊面板
-
-* **狀態列**：預設不顯示；Claude 執行 `codex exec` 或 `agy -p` 時會自動顯示在輸入框上方，不自動打開側邊面板。也可用 `/cli-panel` 叫出，按「關閉」收起。
-* **側邊面板**：可看 Codex 與 agy 的工作狀態、額度，並切換模型與推理深度（Codex 寫入 `~/.codex/config.toml`；agy 寫入 `~/.gemini/antigravity-cli/settings.json`，含 Orchestrator 的決策與執行模型）。
-* **使用開關**：側邊面板每家卡片都有「使用」開關。關掉的那家不檢查、不讀檔、不跑程式，狀態列也不顯示，設定會保留到之後的對話。關掉後 Claude 交派任務不受影響。
-* **未載入時**：mod 未載入時略過，不影響任務執行。
 ```
+
+cli-panel 本身不需要寫進 CLAUDE.md：裝好後狀態列會在 Claude 執行 `codex exec` 或 `agy -p` 時自動出現，不用 Claude 另外操作。
