@@ -24,3 +24,35 @@ claude plugin install cli-panel --marketplace duke7788/cli-panel
 ```
 
 在 Claude 桌面版（不能用 `/plugin` 時）：按輸入框旁的 +，選 Plugins，用 Add marketplace 加入 `duke7788/cli-panel`，再按 Add plugin。
+
+## 選用：建議加到 CLAUDE.md 的規則
+
+Claude 執行 `codex exec` 或 `agy -p` 時，cli-panel 的狀態列會自動出現。不過 Claude 預設不會主動把任務交給 Codex 或 Antigravity，需要先把下面的規則加到 `~/.claude/CLAUDE.md`（全部專案適用）或專案的 `CLAUDE.md`，Claude 才知道什麼時候交派、怎麼交派。只挑需要的段落加入也可以。
+
+```markdown
+### 任務交給 Codex／GPT 執行
+
+* **觸發**：使用者說把任務交給 GPT 或 Codex 執行時，透過 Codex CLI（`codex exec`）請 Codex 執行。
+* **執行方式**：非 git 資料夾加 `--skip-git-repo-check`；要寫入檔案（例如圖片）時明確加上 `--sandbox workspace-write`，否則預設唯讀，Codex 存檔會被拒而反覆重試。目前 shell 找不到 `codex` 時，先重新載入 PATH。
+* **模型設定**：維持 `~/.codex/config.toml` 的預設模型、推理強度與速度等級，不自行加參數調低。
+
+### 任務交給 Gemini／agy 執行
+
+* **觸發**：使用者說把任務交給 Gemini 或 agy 時，透過 Antigravity CLI 無頭模式（`agy -p "<提示>"`）請 agy 執行。
+* **執行方式**：Windows 上 `agy` 安裝在 `%LOCALAPPDATA%\agy\bin`；目前 shell 找不到 `agy` 時，先重新載入 PATH。交給 agy 完整任務，讓它用自己的工具做完再讀回結果。任務常超過 2 分鐘，指令逾時要設長（例如 5 分鐘），並加 `--print-timeout 300s` 避免卡住。
+* **條款界線**：遵守 Antigravity 服務條款，不取用或轉用 agy 的登入憑證、不修改或繞過 agy，也不關掉它的工具、只把它當純模型逐輪呼叫；不加 `--dangerously-skip-permissions`。
+* **模型設定**：維持 agy 預設的模型與推理強度，不自行加 `--model`、`--effort` 參數調低。
+
+### 製圖（選用，依個人偏好調整）
+
+* **分工**：使用者要求製圖時，預設交給 Codex；指定 agy 或 Gemini 時交給 agy，指定 Codex 或 GPT 時交給 Codex。
+* **輸出位置**：在提示中指定位於目前工作資料夾內的輸出路徑。
+* **存檔權限**：Codex 要加 `--sandbox workspace-write`；agy 不需額外加權限參數。
+
+### cli-panel 狀態列與側邊面板
+
+* **狀態列**：預設不顯示；Claude 執行 `codex exec` 或 `agy -p` 時會自動顯示在輸入框上方，不自動打開側邊面板。也可用 `/cli-panel` 叫出，按「關閉」收起。
+* **側邊面板**：可看 Codex 與 agy 的工作狀態、額度，並切換模型與推理深度（Codex 寫入 `~/.codex/config.toml`；agy 寫入 `~/.gemini/antigravity-cli/settings.json`，含 Orchestrator 的決策與執行模型）。
+* **使用開關**：側邊面板每家卡片都有「使用」開關。關掉的那家不檢查、不讀檔、不跑程式，狀態列也不顯示，設定會保留到之後的對話。關掉後 Claude 交派任務不受影響。
+* **未載入時**：mod 未載入時略過，不影響任務執行。
+```
