@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import type { AgySnapshot, CodexSnapshot } from '../types'
-import { Codex顯示名稱, 左側段落們, 拆解agy模型, 挑選agy標籤, 改寫頂層設定, 解析agy額度, 解析紀錄尾段, 讀取頂層設定, 額度橫列圖 } from './register'
+import { Codex顯示名稱, 左側段落們, 拆解agy模型, 挑選agy標籤, 改寫頂層設定, 解析agy紀錄, 解析agy額度, 解析紀錄尾段, 讀取頂層設定, 額度橫列圖 } from './register'
 
 const 設定 = [
   'model = "gpt-6.2-sol"',
@@ -46,6 +46,28 @@ test('從紀錄尾段判斷工作中與額度', async () => {
     尾段 + '\n{"timestamp":"2026-12-07T08:01:00.000Z","type":"event_msg","payload":{"type":"task_complete"}}',
   )
   expect((完成.結束時間 ?? 0) > (完成.開始時間 ?? 0)).toBe(true)
+
+  // 最後一筆的時間，用來取代 Codex 不會更新的檔案修改時間
+  expect(工作.最後時間).toBe(Date.parse('2026-12-07T08:00:05.000Z'))
+  expect(完成.最後時間).toBe(Date.parse('2026-12-07T08:01:00.000Z'))
+})
+
+test('agy 紀錄檔：有 Print mode 才是任務，看得出結束與已跑多久，跨午夜也對', async () => {
+  const 任務 = [
+    'I1208 11:13:05.100000       1 server.go:3071] Starting language server process',
+    'I1208 11:13:05.155758       1 printmode.go:209] Print mode: starting (promptLength=336)',
+    'II1208 11:13:40.000000      9 黏在一起的行',
+    'I1208 11:14:40.231177       1 manager.go:1034] CLI store manager shutting down',
+  ].join('\n')
+  // 11:13:05.155 到 11:14:40.231：精確到毫秒
+  expect(解析agy紀錄(任務)).toEqual({ 是任務: true, 已結束: false, 經過毫秒: 95076 })
+  expect(解析agy紀錄(任務 + '\nI1208 11:14:40.236935    6737 server.go:5144] Language server shutting down').已結束).toBe(true)
+
+  // agy usage 的紀錄沒有 Print mode，不算任務
+  expect(解析agy紀錄('I1208 16:00:47.759299  32 server.go:3071] Starting\nI1208 16:00:50.884756  410 server.go:5292] Language server shutting down').是任務).toBe(false)
+
+  const 跨午夜 = 'I1208 23:59:00.000000  1 printmode.go:209] Print mode: starting\nI1209 00:01:30.000000  9 server.go:1] x'
+  expect(解析agy紀錄(跨午夜).經過毫秒).toBe(150000)
 })
 
 test('Plus 方案：5 小時與每週額度都讀出來，短週期排前面', async () => {
@@ -73,7 +95,8 @@ test('解析 agy usage：中文標籤、1970 的重置時間當成尚未使用�
 const Codex基本: CodexSnapshot = {
   isInstalled: true,
   isWorking: false,
-  runMinutes: null,
+  startedAt: null,
+  runSeconds: null,
   lastWorkAt: null,
   quotas: [],
   quotaUpdatedAt: null,
@@ -87,7 +110,7 @@ const agy基本: AgySnapshot = {
   isInstalled: true,
   runningCount: 0,
   startedAt: null,
-  runMinutes: null,
+  runSeconds: null,
   lastWorkAt: null,
   quotas: [
     { label: 'Gemini 5 小時', remainingPercent: 100, resetsAt: null },
@@ -132,10 +155,11 @@ test('HUD：GPT Plus 上半 5 小時黃、下半每週綠，從左側起點；AG
 
 test('HUD：GPT Pro 只有每週額度，整圈綠色、從 12 點逆時針；工作中 LOGO 呼吸', async () => {
   const Pro = 額度橫列圖(
-    { ...Codex基本, isWorking: true, runMinutes: 3, quotas: [{ usedPercent: 28, windowMinutes: 10080, resetsAt: null }] },
+    { ...Codex基本, isWorking: true, runSeconds: 185, quotas: [{ usedPercent: 28, windowMinutes: 10080, resetsAt: null }] },
     { ...agy基本, runningCount: 1 },
   )
-  expect(Pro.說明).toBe('GPT 工作中 3 分鐘，每週額度剩 72%，AGY 工作中，Gemini 5 小時額度剩 100%，Gemini 每週額度剩 80%')
+  // 說明不放經過時間，避免每秒改變圖示屬性讓 LOGO 閃爍
+  expect(Pro.說明).toBe('GPT 工作中，每週額度剩 72%，AGY 工作中，Gemini 5 小時額度剩 100%，Gemini 每週額度剩 80%')
   expect(Pro.圖).toContain(`<circle cx="30" cy="30" r="26" fill="none" ${每週綠} stroke-width="6" pathLength="100" stroke-dasharray="72 100" transform="translate(60 0) scale(-1 1) rotate(-90 30 30)"/>`)
   // 兩家都在工作：各有一個呼吸動畫，LOGO 變亮
   expect((Pro.圖.match(/<animate attributeName="opacity"/g) ?? []).length).toBe(2)
@@ -167,15 +191,15 @@ test('HUD 左側：兩家各自判斷，閒置顯示模型，工作中顯示經�
   ])
 
   // 只有 agy 在工作：Codex 照樣顯示模型；快速模式開著時加上「· 快速」
-  expect(左側段落們({ ...Codex基本, isFast: true }, { ...agy有模型, runningCount: 1, runMinutes: 2 })).toEqual([
+  expect(左側段落們({ ...Codex基本, isFast: true }, { ...agy有模型, runningCount: 1, runSeconds: 125 })).toEqual([
     { 種類: 'GPT', 主文字: 'GPT 6.2 Sol', 副文字: 'Max · 快速', 工作中: false },
-    { 種類: 'AGY', 主文字: 'Agy 工作中 2 分鐘', 副文字: '', 工作中: true },
+    { 種類: 'AGY', 主文字: 'Agy 工作中 2:05', 副文字: '', 工作中: true },
   ])
 
-  // 兩家同時工作：兩段都是工作狀態
-  expect(左側段落們({ ...Codex基本, isWorking: true, runMinutes: 3 }, { ...agy有模型, runningCount: 1, runMinutes: 0 })).toEqual([
-    { 種類: 'GPT', 主文字: 'Codex 工作中 3 分鐘', 副文字: '', 工作中: true },
-    { 種類: 'AGY', 主文字: 'Agy 工作中 0 分鐘', 副文字: '', 工作中: true },
+  // 兩家同時工作：兩段都是工作狀態；超過一小時顯示時:分:秒
+  expect(左側段落們({ ...Codex基本, isWorking: true, runSeconds: 3723 }, { ...agy有模型, runningCount: 1, runSeconds: 0 })).toEqual([
+    { 種類: 'GPT', 主文字: 'Codex 工作中 1:02:03', 副文字: '', 工作中: true },
+    { 種類: 'AGY', 主文字: 'Agy 工作中 0:00', 副文字: '', 工作中: true },
   ])
 
   // 沒裝 Codex、agy 沒設定模型：用 agy 回報的實際模型

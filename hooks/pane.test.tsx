@@ -126,10 +126,15 @@ test('面板畫出 Codex 與 agy 卡片、額度，選單會寫回設定檔', as
   // 兩個指令同時啟動，先後不固定，排序後比對
   expect(agy指令紀錄.map(指令 => 指令[1]).sort()).toEqual(['models', 'usage'])
 
-  // 之後每 3 秒檢查 Codex，但紀錄檔大小與修改時間沒變，就沿用上次結果不重讀
+  // Codex 在工作：每秒檢查一次，但紀錄檔大小與修改時間沒變，就沿用上次結果不重讀
   await 時鐘.advance(3000)
   await 時鐘.advance(3000)
   expect(紀錄讀取次數).toBe(1)
+
+  // 額度與模型清單不定時查：過了 10 分鐘也不會再跑 agy
+  const 打開時的agy指令數 = agy指令紀錄.length
+  await 時鐘.advance(10 * 60 * 1000)
+  expect(agy指令紀錄.length).toBe(打開時的agy指令數)
 
   // 輸入框上方橫列：GPT 與 AGY 兩個 LOGO 加外圈額度，按齒輪打開面板
   const 橫列 = await $.ui.mount({
@@ -141,13 +146,20 @@ test('面板畫出 Codex 與 agy 卡片、額度，選單會寫回設定檔', as
   // 兩家各一張圖，狀態與額度寫在各自的說明文字裡；GPT 工作中，LOGO 有呼吸動畫
   const HUD圖示 = await 橫列.findAll({ type: 'Svg' })
   expect(HUD圖示).toHaveLength(2)
-  expect(JSON.stringify(HUD圖示[0])).toContain('GPT 工作中 3 分鐘，每週額度剩 67%')
+  // 08:57 開始，現在是 09:10 多（前面隱藏時過了 10 秒、打開後又過了 10 分 6 秒）
+  expect(JSON.stringify(HUD圖示[0])).toContain('GPT 工作中，每週額度剩 67%')
   expect(JSON.stringify(HUD圖示[0])).toContain('animate')
   expect(JSON.stringify(HUD圖示[1])).toContain('AGY 閒置，Gemini 5 小時額度剩 100%，Gemini 每週額度剩 80%')
-  // 左側文字：Codex 在工作顯示經過時間，agy 閒置顯示模型與推理深度
+  // 左側文字：Codex 在工作顯示經過的分:秒，agy 閒置顯示模型與推理深度
   const 左側 = JSON.stringify(await 橫列.findAll({ type: 'Text' }))
-  expect(左側).toContain('Codex 工作中 3 分鐘')
+  expect(左側).toContain('Codex 工作中 13:16')
   expect(左側).toContain('Gemini 4 Hydrogen')
+
+  // 按 ↻ 重新整理：重讀 agy 額度與模型清單
+  await 橫列.press({ key: 'cli-refresh' })
+  await 時鐘.settle()
+  expect(agy指令紀錄.length).toBe(打開時的agy指令數 + 2)
+
   await 橫列.press({ key: 'codex-settings' })
   expect(開啟紀錄).toEqual(['cli-panel'])
 
@@ -162,11 +174,14 @@ test('面板畫出 Codex 與 agy 卡片、額度，選單會寫回設定檔', as
     ui = await $.ui.mount({ ...面板, surface: 'desktop' })
   }
 
-  // 工作中：已執行 3 分鐘、額度 33%；兩張卡片各有一個額度圓環 LOGO，Codex 的在呼吸
-  expect((await ui.find({ type: 'Text', text: /工作中/ }))?.text).toBe('工作中 · 已執行 3 分鐘')
+  // 工作中：已執行 13:16、額度 33%；兩張卡片各有一個額度圓環 LOGO，Codex 的在呼吸
+  expect((await ui.find({ type: 'Text', text: /工作中/ }))?.text).toBe('工作中 · 已執行 13:16')
   const 圖示們 = await ui.findAll({ type: 'Svg' })
   expect(圖示們).toHaveLength(2)
-  expect(JSON.stringify(圖示們[0])).toContain('GPT 工作中 3 分鐘')
+  expect(JSON.stringify(圖示們[0])).toContain('GPT 工作中')
+  // 最上方一列：更新時間與重新整理按鈕（現在 09:10:16 是本機 17:10:16）
+  expect(await ui.find({ type: 'Text', text: '更新於 17:10:16' })).toBeDefined()
+  expect(JSON.stringify(await ui.findAll({ type: 'Button' }))).toContain('pane-refresh')
   expect(JSON.stringify(圖示們[0])).toContain('animate')
   expect(JSON.stringify(圖示們[1])).toContain('AGY 閒置')
   // 測試環境把 Progress 畫成 Box 加 Text
@@ -359,23 +374,52 @@ test('執行 codex exec 時自動顯示狀態列，其他 codex 指令不會', a
   expect(await 看狀態列()).toBeDefined()
 })
 
-test('執行 agy -p 後面板回到閒置並記下上次工作時間，agy usage 不算工作', async ($, on) => {
+test('agy：讀紀錄檔判斷工作中，背景執行也看得到；agy usage 的紀錄不算工作', async ($, on) => {
   on('command.register', () => ({ value: { command: 'cli-panel' } }))
-  on('clock.now', () => ({ value: 現在 }))
-  on('env.get', (_, e) => ({ value: e.name === 'LOCALAPPDATA' ? 'C:\\Users\\t\\AppData\\Local' : undefined }))
-  on('fs.exists', () => ({ value: true }))
-  on('clock.after', () => ({ value: undefined }))
-  on('clock.every', () => ({ value: undefined }))
-  on('process.run', () => ({ value: { exitCode: 0, stdout: agy額度輸出, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  const 屬性 = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 6, bodyColumns: 80, scroll: { offset: 0, bodyRows: 6 }, view: {} }
-  const 看狀態列 = async () => {
-    const 橫列 = await $.ui.mount({ plugin: 'cli-panel', component: 'AbovePrompt', surface: 'desktop', props: 屬性 })
-    const 圖 = await 橫列.find({ type: 'Svg' })
+  on('env.get', (_, e) => {
+    if (e.name === 'USERPROFILE') return { value: 'C:\\Users\\t' }
+    if (e.name === 'LOCALAPPDATA') return { value: 'C:\\Users\\t\\AppData\\Local' }
+    return { value: undefined }
+  })
+  const 時鐘 = mock.clock(on, { now: 現在 })
+  // 只看 agy
+  mock.store(on, { enabledTools: { codex: false, agy: true } })
+  on('fs.exists', () => ({ value: true }))
+  const 路徑 = (原始: string) => 原始.replace(/\\/g, '/')
+  const 紀錄資料夾 = 'C:/Users/t/.gemini/antigravity-cli/log'
+  // 任務 16:57:00 開始、最後一行 16:59:59（本機時間），檔案 1 秒前寫入 → 已跑 3 分鐘；查額度的紀錄沒有 Print mode
+  let 任務紀錄 = 'I1207 16:57:00.000000       1 printmode.go:209] Print mode: starting (promptLength=10)\nI1207 16:59:59.000000       9 server.go:1] 工作中'
+  let 任務修改時間 = 現在 - 1000
+  const 額度紀錄 = 'I1207 16:59:57.000000       1 server.go:1] ListConversations\nI1207 16:59:58.000000       1 server.go:5144] Language server shutting down'
+  on('fs.list', (_, e) => {
+    if (路徑(e.path) !== 紀錄資料夾) return { value: [] as FsEntry[] }
+    return {
+      value: [
+        { name: 'cli-20261207_165700.log', kind: 'file', size: 任務紀錄.length, mtimeMs: 任務修改時間 },
+        { name: 'cli-20261207_165957.log', kind: 'file', size: 額度紀錄.length, mtimeMs: 現在 - 2000 },
+        { name: 'cli.log', kind: 'file', size: 0, mtimeMs: 現在 },
+      ] as FsEntry[],
+    }
+  })
+  on('fs.read', (_, e) => {
+    if (e.path.endsWith('settings.json')) return { value: '{"model":"Gemini 4 Neon (High)"}' }
+    if (e.path.endsWith('cli-20261207_165700.log')) return { value: 任務紀錄 }
+    return { value: 額度紀錄 }
+  })
+  const agy指令: string[] = []
+  on('process.run', (_, e) => {
+    agy指令.push(e.argv[1] ?? '')
+    const 輸出 = e.argv[1] === 'models' ? agy模型輸出 : agy額度輸出
+    return { value: { exitCode: 0, stdout: 輸出, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  const 橫列屬性 = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 6, bodyColumns: 80, scroll: { offset: 0, bodyRows: 6 }, view: {} }
+  const 看HUD文字 = async () => {
+    const 橫列 = await $.ui.mount({ plugin: 'cli-panel', component: 'AbovePrompt', surface: 'desktop', props: 橫列屬性 })
+    const 文字 = JSON.stringify(await 橫列.findAll({ type: 'Text' }))
     await 橫列.unmount()
-    return 圖
+    return 文字
   }
-  // Codex 卡片也有「閒置」，agy 卡片排在最後，取最後一個
   const 看agy狀態 = async () => {
     const ui = await $.ui.mount({ ...面板, surface: 'desktop' })
     const 全部 = await ui.findAll({ type: 'Text', text: /^(工作中|閒置)/ })
@@ -383,18 +427,23 @@ test('執行 agy -p 後面板回到閒置並記下上次工作時間，agy usage
     return 全部[全部.length - 1]?.text
   }
 
-  // shortcut: 狀態列顯示時，在工具呼叫中途開面板會讓測試框架自己等自己，所以只驗證跑完後的狀態；
-  // 執行中的「AGY 工作中」畫面由 register.test 的 HUD 測試涵蓋
-  on('tool.call', () => ({ result: {} }))
+  // Claude 的指令早已轉到背景回來了，紀錄檔仍顯示任務在跑
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.command.run({ command: 'cli-panel', args: '' } as never)
+  await 時鐘.settle()
+  // 16:57:00 開始、最後一行 16:59:59、檔案 1 秒前寫入 → 已跑 3:00
+  expect(await 看HUD文字()).toContain('Agy 工作中 3:00')
+  expect(await 看agy狀態()).toBe('工作中 · 已執行 3:00')
 
-  // agy usage 不是無頭模式，不算工作，也不會叫出狀態列
-  await $.tool.call({ tool: 'PowerShell', command: 'agy usage' })
-  expect(await 看agy狀態()).toBe('閒置')
-  expect(await 看狀態列()).toBeUndefined()
-
-  await $.tool.call({ tool: 'PowerShell', command: '& "$env:LOCALAPPDATA\\agy\\bin\\agy.exe" -p "整理這個資料夾"' })
+  // 任務寫入結束訊息 → 下一次檢查變回閒置、記下上次工作時間，並重讀一次額度
+  const 先前額度讀取 = agy指令.filter(項 => 項 === 'usage').length
+  任務紀錄 += '\nI1207 17:00:02.000000    6737 server.go:5144] Language server shutting down'
+  任務修改時間 = 現在 + 2000
+  await 時鐘.advance(3000)
+  await 時鐘.settle()
+  expect(await 看HUD文字()).not.toContain('工作中')
   expect(await 看agy狀態()).toBe('閒置 · 上次工作 12/7 17:00')
+  expect(agy指令.filter(項 => 項 === 'usage').length).toBe(先前額度讀取 + 1)
 })
 
 test('執行 agy -p 時自動顯示狀態列', async ($, on) => {
@@ -480,4 +529,78 @@ test('側邊面板關掉 Codex：不讀檔、HUD 不顯示；重新打開馬上�
   expect(await ui.find({ type: 'Text', text: '已關閉 · 不檢查也不顯示在 HUD' })).toBeUndefined()
   expect(await ui.findAll({ type: 'Svg' })).toHaveLength(2)
   await ui.unmount()
+})
+
+test('Codex 長任務：開始標記被擠出尾段、修改時間停在建檔時間，仍判斷為工作中', async ($, on) => {
+  on('command.register', () => ({ value: { command: 'cli-panel' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('env.get', (_, e) => {
+    if (e.name === 'USERPROFILE') return { value: 'C:\\Users\\t' }
+    if (e.name === 'LOCALAPPDATA') return { value: 'C:\\Users\\t\\AppData\\Local' }
+    return { value: undefined }
+  })
+  const 時鐘 = mock.clock(on, { now: 現在 })
+  on('fs.exists', () => ({ value: true }))
+  const 路徑 = (原始: string) => 原始.replace(/\\/g, '/')
+  // 08:50 建檔開始，修改時間一直停在 08:50；尾段只有 08:59:30 的工具呼叫與額度，沒有開始或結束標記
+  // 5 小時額度用了 40%，09:00:02 重置
+  const 檔頭 = '{"timestamp":"2026-12-07T08:50:00.000Z","type":"event_msg","payload":{"type":"task_started"}}\n'
+  const 重置秒 = Date.parse('2026-12-07T09:00:02.000Z') / 1000
+  let 尾段 =
+    `{"timestamp":"2026-12-07T08:59:20.000Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":40.0,"window_minutes":300,"resets_at":${重置秒}}}}}\n` +
+    '{"timestamp":"2026-12-07T08:59:30.000Z","type":"response_item","payload":{"type":"function_call"}}'
+  let 大小 = 600000
+  on('fs.list', (_, e) => {
+    if (路徑(e.path) === `${家}/sessions`) return { value: [{ name: '2026', kind: 'dir', size: 0, mtimeMs: 0 }] as FsEntry[] }
+    if (路徑(e.path) === `${家}/sessions/2026`) return { value: [{ name: '12', kind: 'dir', size: 0, mtimeMs: 0 }] as FsEntry[] }
+    if (路徑(e.path) === `${家}/sessions/2026/12`) return { value: [{ name: '07', kind: 'dir', size: 0, mtimeMs: 0 }] as FsEntry[] }
+    return { value: [{ name: 'rollout-a.jsonl', kind: 'file', size: 大小, mtimeMs: Date.parse('2026-12-07T08:50:00.000Z') }] as FsEntry[] }
+  })
+  on('fs.read', (_, e) => {
+    if (e.path.endsWith('config.toml')) return { value: 設定 }
+    if (e.path.endsWith('models_cache.json')) return { value: 模型快取 }
+    if (e.path.endsWith('settings.json')) return { value: '{"model":"Gemini 4 Neon (High)"}' }
+    return { value: e.offset === 0 ? 檔頭 : 尾段 }
+  })
+  on('process.run', (_, e) => {
+    const 輸出 = e.argv[1] === 'models' ? agy模型輸出 : agy額度輸出
+    return { value: { exitCode: 0, stdout: 輸出, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  const 橫列屬性 = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 6, bodyColumns: 80, scroll: { offset: 0, bodyRows: 6 }, view: {} }
+  const 看HUD文字 = async () => {
+    const 橫列 = await $.ui.mount({ plugin: 'cli-panel', component: 'AbovePrompt', surface: 'desktop', props: 橫列屬性 })
+    // 文字加上圖示的說明（額度寫在說明裡）
+    const 文字 = JSON.stringify(await 橫列.findAll({ type: 'Text' })) + JSON.stringify(await 橫列.findAll({ type: 'Svg' }))
+    await 橫列.unmount()
+    return 文字
+  }
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.command.run({ command: 'cli-panel', args: '' } as never)
+  await 時鐘.settle()
+  // 從檔頭找到 08:50 開始，現在 09:00 → 工作中 10:00；額度還沒重置
+  const 工作中文字 = await 看HUD文字()
+  expect(工作中文字).toContain('Codex 工作中 10:00')
+  expect(工作中文字).toContain('5 小時額度剩 60%')
+
+  // 工作中每秒更新經過時間，但圖示完全不變（圖示屬性一變，桌面版會重新載入、LOGO 閃爍）
+  const 看HUD圖示 = async () => {
+    const 橫列 = await $.ui.mount({ plugin: 'cli-panel', component: 'AbovePrompt', surface: 'desktop', props: 橫列屬性 })
+    const 圖示 = JSON.stringify(await 橫列.findAll({ type: 'Svg' }))
+    await 橫列.unmount()
+    return 圖示
+  }
+  const 前一秒圖示 = await 看HUD圖示()
+  await 時鐘.advance(1000)
+  expect(await 看HUD文字()).toContain('Codex 工作中 10:01')
+  expect(await 看HUD圖示()).toBe(前一秒圖示)
+
+  // 寫入結束標記、檔案變大 → 只讀新增的部分，下一次檢查變回閒置；重置時間過了，額度顯示恢復
+  尾段 += '\n{"timestamp":"2026-12-07T09:00:02.000Z","type":"event_msg","payload":{"type":"task_complete"}}'
+  大小 = 600200
+  await 時鐘.advance(2000)
+  const 閒置文字 = await 看HUD文字()
+  expect(閒置文字).not.toContain('工作中')
+  expect(閒置文字).toContain('GPT 6.2 Sol')
+  expect(閒置文字).toContain('5 小時額度剩 100%')
 })

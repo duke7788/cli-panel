@@ -5,6 +5,8 @@ Claude Code 的 mod：在輸入框上方顯示 Codex（GPT）與 Antigravity（a
 - 有安裝的才顯示：偵測到 `~/.codex` 才顯示 Codex，偵測到 `%LOCALAPPDATA%\agy\bin\agy.exe` 才顯示 Antigravity。
 - 側邊面板每家都有「使用」開關，關掉的那家不檢查、不讀檔、不跑程式，設定會保留到之後的對話。
 - 輸入 `/cli-panel` 叫出狀態列；Claude 執行 `codex exec` 或 `agy -p` 時也會自動顯示。
+- 工作中顯示已執行的分:秒，讀兩家的紀錄檔判斷，背景執行、終端機或其他對話裡跑的都看得到。
+- 額度與模型清單不定時查，只在打開狀態列、任務結束、額度重置時更新；覺得數字舊了按 ↻ 重新整理。全部只讀不寫。
 - 目前只在 Windows 上測試過。
 
 ## 安裝

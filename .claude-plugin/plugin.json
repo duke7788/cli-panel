@@ -1,6 +1,6 @@
 {
   "name": "cli-panel",
-  "version": "0.4.2",
+  "version": "0.5.1",
   "description": "輸入框上方 GPT 與 AGY 額度圓環狀態列，側邊面板顯示工作狀態、額度，並可切換 Codex 與 agy 的模型、推理深度",
   "types": "./types/index.d.ts"
 }
