@@ -149,11 +149,15 @@ test('面板畫出 Codex 與 agy 卡片、額度，選單會寫回設定檔', as
   // 08:57 開始，現在是 09:10 多（前面隱藏時過了 10 秒、打開後又過了 10 分 6 秒）
   expect(JSON.stringify(HUD圖示[0])).toContain('GPT 工作中，每週額度剩 67%')
   expect(JSON.stringify(HUD圖示[0])).toContain('animate')
+  // 圖示用一般圖片畫，不用內嵌框架（isInteractive），重畫時才不會重新載入而閃動
+  expect(JSON.stringify(HUD圖示).includes('isInteractive')).toBe(false)
   expect(JSON.stringify(HUD圖示[1])).toContain('AGY 閒置，Gemini 5 小時額度剩 100%，Gemini 每週額度剩 80%')
-  // 左側文字：Codex 在工作顯示經過的分:秒，agy 閒置顯示模型與推理深度
-  const 左側 = JSON.stringify(await 橫列.findAll({ type: 'Text' }))
-  expect(左側).toContain('Codex 工作中 13:16')
-  expect(左側).toContain('Gemini 4 Hydrogen')
+  // 左側文字：Codex 在工作，經過時間交給 elapsed.tsx 從 08:57 開始自己跳秒；agy 閒置顯示模型與推理深度
+  const 計時 = JSON.stringify(await 橫列.findAll({ type: 'Client' }))
+  expect(計時).toContain('elapsed.tsx')
+  expect(計時).toContain('Codex 工作中')
+  expect(計時).toContain(`"開始時間":${Date.parse('2026-12-07T08:57:00.000Z')}`)
+  expect(JSON.stringify(await 橫列.findAll({ type: 'Text' }))).toContain('Gemini 4 Hydrogen')
 
   // 按 ↻ 重新整理：重讀 agy 額度與模型清單
   await 橫列.press({ key: 'cli-refresh' })
@@ -174,8 +178,10 @@ test('面板畫出 Codex 與 agy 卡片、額度，選單會寫回設定檔', as
     ui = await $.ui.mount({ ...面板, surface: 'desktop' })
   }
 
-  // 工作中：已執行 13:16、額度 33%；兩張卡片各有一個額度圓環 LOGO，Codex 的在呼吸
-  expect((await ui.find({ type: 'Text', text: /工作中/ }))?.text).toBe('工作中 · 已執行 13:16')
+  // 工作中：「已執行」的分:秒交給 elapsed.tsx、額度 33%；兩張卡片各有一個額度圓環 LOGO，Codex 的在呼吸
+  const 面板計時 = JSON.stringify(await ui.findAll({ type: 'Client' }))
+  expect(面板計時).toContain('工作中 · 已執行')
+  expect(面板計時).toContain(`"開始時間":${Date.parse('2026-12-07T08:57:00.000Z')}`)
   const 圖示們 = await ui.findAll({ type: 'Svg' })
   expect(圖示們).toHaveLength(2)
   expect(JSON.stringify(圖示們[0])).toContain('GPT 工作中')
@@ -183,6 +189,7 @@ test('面板畫出 Codex 與 agy 卡片、額度，選單會寫回設定檔', as
   expect(await ui.find({ type: 'Text', text: '更新於 17:10:16' })).toBeDefined()
   expect(JSON.stringify(await ui.findAll({ type: 'Button' }))).toContain('pane-refresh')
   expect(JSON.stringify(圖示們[0])).toContain('animate')
+  expect(JSON.stringify(圖示們).includes('isInteractive')).toBe(false)
   expect(JSON.stringify(圖示們[1])).toContain('AGY 閒置')
   // 測試環境把 Progress 畫成 Box 加 Text
   expect(await ui.find({ type: 'Text', text: /剩 67%/ })).toBeDefined()
@@ -265,7 +272,7 @@ test('面板畫出 Codex 與 agy 卡片、額度，選單會寫回設定檔', as
   // 小視窗：只有兩家的圖示與狀態，沒有下拉選單
   const 小 = await $.ui.mount({ ...面板, props: { ...面板.props, placement: 'widget' }, surface: 'desktop' })
   expect(await 小.findAll({ type: 'Svg' })).toHaveLength(2)
-  expect(await 小.find({ type: 'Text', text: /工作中/ })).toBeDefined()
+  expect(JSON.stringify(await 小.findAll({ type: 'Client' }))).toContain('工作中 · 已執行')
   expect(await 小.findAll({ type: 'Select' })).toHaveLength(0)
   await 小.unmount()
 })
@@ -414,26 +421,36 @@ test('agy：讀紀錄檔判斷工作中，背景執行也看得到；agy usage �
     return { value: { exitCode: 0, stdout: 輸出, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   const 橫列屬性 = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 6, bodyColumns: 80, scroll: { offset: 0, bodyRows: 6 }, view: {} }
+  // HUD 的文字加上計時元件（工作中的經過時間由 elapsed.tsx 自己跳秒）
   const 看HUD文字 = async () => {
     const 橫列 = await $.ui.mount({ plugin: 'cli-panel', component: 'AbovePrompt', surface: 'desktop', props: 橫列屬性 })
-    const 文字 = JSON.stringify(await 橫列.findAll({ type: 'Text' }))
+    const 文字 = JSON.stringify(await 橫列.findAll({ type: 'Text' })) + JSON.stringify(await 橫列.findAll({ type: 'Client' }))
     await 橫列.unmount()
     return 文字
   }
   const 看agy狀態 = async () => {
     const ui = await $.ui.mount({ ...面板, surface: 'desktop' })
     const 全部 = await ui.findAll({ type: 'Text', text: /^(工作中|閒置)/ })
+    const 計時 = JSON.stringify(await ui.findAll({ type: 'Client' }))
     await ui.unmount()
-    return 全部[全部.length - 1]?.text
+    return 全部[全部.length - 1]?.text ?? 計時
   }
 
   // Claude 的指令早已轉到背景回來了，紀錄檔仍顯示任務在跑
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await $.command.run({ command: 'cli-panel', args: '' } as never)
   await 時鐘.settle()
-  // 16:57:00 開始、最後一行 16:59:59、檔案 1 秒前寫入 → 已跑 3:00
-  expect(await 看HUD文字()).toContain('Agy 工作中 3:00')
-  expect(await 看agy狀態()).toBe('工作中 · 已執行 3:00')
+  // 16:57:00 開始、最後一行 16:59:59、檔案 1 秒前寫入 → 往回推出 3 分鐘前開始
+  const 工作中HUD = await 看HUD文字()
+  expect(工作中HUD).toContain('Agy 工作中')
+  expect(工作中HUD).toContain(`"開始時間":${現在 - 180000}`)
+  expect(await 看agy狀態()).toContain('工作中 · 已執行')
+
+  // 紀錄繼續寫入、修改時間有幾毫秒誤差：開始時間沿用原本的，畫面完全不變（不會每秒重畫讓按鈕閃動）
+  任務紀錄 += '\nI1207 17:00:00.500000       9 server.go:1] 還在工作'
+  任務修改時間 = 現在 + 1503
+  await 時鐘.advance(1000)
+  expect(await 看HUD文字()).toBe(工作中HUD)
 
   // 任務寫入結束訊息 → 下一次檢查變回閒置、記下上次工作時間，並重讀一次額度
   const 先前額度讀取 = agy指令.filter(項 => 項 === 'usage').length
@@ -570,7 +587,7 @@ test('Codex 長任務：開始標記被擠出尾段、修改時間停在建檔�
   const 看HUD文字 = async () => {
     const 橫列 = await $.ui.mount({ plugin: 'cli-panel', component: 'AbovePrompt', surface: 'desktop', props: 橫列屬性 })
     // 文字加上圖示的說明（額度寫在說明裡）
-    const 文字 = JSON.stringify(await 橫列.findAll({ type: 'Text' })) + JSON.stringify(await 橫列.findAll({ type: 'Svg' }))
+    const 文字 = JSON.stringify(await 橫列.findAll({ type: 'Text' })) + JSON.stringify(await 橫列.findAll({ type: 'Svg' })) + JSON.stringify(await 橫列.findAll({ type: 'Client' }))
     await 橫列.unmount()
     return 文字
   }
@@ -578,22 +595,15 @@ test('Codex 長任務：開始標記被擠出尾段、修改時間停在建檔�
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await $.command.run({ command: 'cli-panel', args: '' } as never)
   await 時鐘.settle()
-  // 從檔頭找到 08:50 開始，現在 09:00 → 工作中 10:00；額度還沒重置
+  // 從檔頭找到 08:50 開始；額度還沒重置
   const 工作中文字 = await 看HUD文字()
-  expect(工作中文字).toContain('Codex 工作中 10:00')
+  expect(工作中文字).toContain('Codex 工作中')
+  expect(工作中文字).toContain(`"開始時間":${Date.parse('2026-12-07T08:50:00.000Z')}`)
   expect(工作中文字).toContain('5 小時額度剩 60%')
 
-  // 工作中每秒更新經過時間，但圖示完全不變（圖示屬性一變，桌面版會重新載入、LOGO 閃爍）
-  const 看HUD圖示 = async () => {
-    const 橫列 = await $.ui.mount({ plugin: 'cli-panel', component: 'AbovePrompt', surface: 'desktop', props: 橫列屬性 })
-    const 圖示 = JSON.stringify(await 橫列.findAll({ type: 'Svg' }))
-    await 橫列.unmount()
-    return 圖示
-  }
-  const 前一秒圖示 = await 看HUD圖示()
+  // 工作中過了一秒：秒數由計時元件自己跳，整列（文字、圖示、按鈕）完全不變，滑鼠底下的按鈕才不會閃
   await 時鐘.advance(1000)
-  expect(await 看HUD文字()).toContain('Codex 工作中 10:01')
-  expect(await 看HUD圖示()).toBe(前一秒圖示)
+  expect(await 看HUD文字()).toBe(工作中文字)
 
   // 寫入結束標記、檔案變大 → 只讀新增的部分，下一次檢查變回閒置；重置時間過了，額度顯示恢復
   尾段 += '\n{"timestamp":"2026-12-07T09:00:02.000Z","type":"event_msg","payload":{"type":"task_complete"}}'

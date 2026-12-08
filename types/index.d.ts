@@ -7,9 +7,8 @@ export type CodexSnapshot = {
   // 有 ~/.codex 資料夾才算有裝 Codex；沒裝時面板與 HUD 都不顯示
   isInstalled: boolean
   isWorking: boolean
-  // 這次任務的開始時間；HUD 每秒用它重算經過秒數，不用重讀檔案。閒置時是 null
+  // 這次任務的開始時間；經過時間由 hooks/elapsed.tsx 在畫面那端每秒自己算，狀態不必每秒變。閒置時是 null
   startedAt: number | null
-  runSeconds: number | null
   lastWorkAt: number | null
   quotas: QuotaWindow[]
   quotaUpdatedAt: number | null
@@ -28,9 +27,8 @@ export type AgySnapshot = {
   isInstalled: boolean
   // 同時可能有好幾個 agy -p 在跑，用數量判斷工作中
   runningCount: number
+  // 最早一個還在跑的任務的開始時間；經過時間由 hooks/elapsed.tsx 每秒自己算
   startedAt: number | null
-  // 工作中已經過幾秒，HUD 每秒更新一次；閒置時是 null
-  runSeconds: number | null
   lastWorkAt: number | null
   quotas: AgyQuota[]
   quotaUpdatedAt: number | null
