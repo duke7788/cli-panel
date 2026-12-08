@@ -1,0 +1,483 @@
+import type { FsEntry } from 'claude-code'
+import { expect, mock, test } from 'claude-code/testing'
+
+const 現在 = Date.parse('2026-12-07T09:00:00.000Z')
+const 家 = 'C:/Users/t/.codex'
+const 設定 = 'model = "gpt-6.2-sol"\nmodel_reasoning_effort = "ultra"\nservice_tier = "priority"\n'
+const 模型快取 = JSON.stringify({
+  models: [
+    { slug: 'gpt-6.2-sol', visibility: 'list', supported_reasoning_levels: [{ effort: 'high' }, { effort: 'max' }, { effort: 'ultra' }] },
+    { slug: 'gpt-6-luna', visibility: 'list', supported_reasoning_levels: [{ effort: 'high' }, { effort: 'max' }] },
+    { slug: 'secret', visibility: 'hide', supported_reasoning_levels: [] },
+  ],
+})
+const 紀錄 = [
+  '{"timestamp":"2026-12-07T08:57:00.000Z","type":"event_msg","payload":{"type":"task_started"}}',
+  '{"timestamp":"2026-12-07T08:58:00.000Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":33.0,"window_minutes":10080,"resets_at":1796891397}}}}',
+].join('\n')
+
+const agy額度輸出 = [
+  'Gemini Models\tWeekly Limit Remaining\t80%\t2026-12-15T01:32:26Z',
+  'Gemini Models\tFive Hour Limit Remaining\t100%\t2026-12-08T06:32:26Z',
+  'Claude and GPT models\tWeekly Limit Remaining\t100%\t1970-01-01T00:00:00Z',
+  'Claude and GPT models\tFive Hour Limit Remaining\t90%\t2026-12-08T06:32:26Z',
+  '',
+].join('\r\n')
+
+const agy模型輸出 = [
+  'gemini-4-neon-high\tGemini 4 Neon (High)',
+  'gemini-4-neon-low\tGemini 4 Neon (Low)',
+  'gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)',
+  'gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)',
+  'gemini-4-carbon-high\tGemini 4 Carbon (High)',
+  'gemini-pro-orchestrator-neon\tOrchestrator (Neon)',
+  '',
+].join('\r\n')
+
+const 面板 = {
+  plugin: 'cli-panel',
+  component: 'Pane',
+  requestId: 'cli-panel',
+  props: {
+    title: 'CLI 狀態',
+    isFocused: false,
+    bodyColumns: 40,
+    placement: 'dock',
+    scroll: { offset: 0, bodyRows: 30 },
+    view: {},
+  },
+} as const
+
+test('面板畫出 Codex 與 agy 卡片、額度，選單會寫回設定檔', async ($, on) => {
+  const 寫入紀錄: { path: string; text: string; ifVersion?: number }[] = []
+
+  on('command.register', () => ({ value: { command: 'cli-panel' } }))
+  const 開啟紀錄: string[] = []
+  on('ui.open', (_, e) => {
+    開啟紀錄.push(e.id)
+    return { value: { isPlaced: true } }
+  })
+  const 提示紀錄: string[] = []
+  on('ui.toast', (_, e) => {
+    提示紀錄.push(String((e as { text?: string }).text ?? JSON.stringify(e)))
+    return { value: undefined }
+  })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('env.get', (_, e) => {
+    if (e.name === 'USERPROFILE') return { value: 'C:\\Users\\t' }
+    if (e.name === 'LOCALAPPDATA') return { value: 'C:\\Users\\t\\AppData\\Local' }
+    return { value: undefined }
+  })
+  // 模擬時鐘：advance 會真的觸發 after／every，用來檢查什麼時候才讀檔、跑 agy
+  const 時鐘 = mock.clock(on, { now: 現在 })
+  const agy指令紀錄: string[][] = []
+  on('process.run', (_, e) => {
+    agy指令紀錄.push([...e.argv])
+    const 輸出 = e.argv[1] === 'models' ? agy模型輸出 : agy額度輸出
+    return { value: { exitCode: 0, stdout: 輸出, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  // agy 的 settings.json：其他設定要原樣保留
+  let agy設定 = '{\n  "permissions": { "allow": ["Bash(ls)"] },\n  "model": "Gemini 4 Hydrogen (Low)"\n}\n'
+  // 引擎交給 hook 的路徑是 Windows 反斜線格式
+  const 路徑 = (原始: string) => 原始.replace(/\\/g, '/')
+  on('fs.list', (_, e) => {
+    if (路徑(e.path) === `${家}/sessions`) return { value: [{ name: '2026', kind: 'dir', size: 0, mtimeMs: 0 }] as FsEntry[] }
+    if (路徑(e.path) === `${家}/sessions/2026`) return { value: [{ name: '12', kind: 'dir', size: 0, mtimeMs: 0 }] as FsEntry[] }
+    if (路徑(e.path) === `${家}/sessions/2026/12`) return { value: [{ name: '07', kind: 'dir', size: 0, mtimeMs: 0 }] as FsEntry[] }
+    return { value: [{ name: 'rollout-a.jsonl', kind: 'file', size: 紀錄.length, mtimeMs: 現在 - 5000 }] as FsEntry[] }
+  })
+  let 紀錄讀取次數 = 0
+  on('fs.read', (_, e) => {
+    if (e.path.endsWith('config.toml')) return { value: 設定 }
+    if (e.path.endsWith('models_cache.json')) return { value: 模型快取 }
+    if (e.path.endsWith('settings.json')) return { value: agy設定 }
+    紀錄讀取次數++
+    return { value: 紀錄 }
+  })
+  on('fs.exists', () => ({ value: true }))
+  on('fs.stat', () => ({ value: { kind: 'file', size: 設定.length, mtimeMs: 現在, isLink: false, version: 7 } }))
+  on('fs.write', (_, e) => {
+    寫入紀錄.push({ path: e.path, text: e.text, ifVersion: e.ifVersion })
+    if (e.path.endsWith('settings.json')) agy設定 = e.text
+    // 帶 ifVersion 的寫入要回報新版本，否則引擎當成寫入失敗
+    return { value: { isSet: true, version: 8 } }
+  })
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  // 新對話不自動打開面板，也不啟動 agy（只檢查有沒有安裝）；Codex 紀錄檔讀一次
+  expect(開啟紀錄).toHaveLength(0)
+  expect(agy指令紀錄).toEqual([])
+  expect(紀錄讀取次數).toBe(1)
+
+  // 橫列平常隱藏，/cli-panel 叫出來
+  const 橫列屬性 = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 6, bodyColumns: 80, scroll: { offset: 0, bodyRows: 6 }, view: {} }
+  const 隱藏時 = await $.ui.mount({ plugin: 'cli-panel', component: 'AbovePrompt', surface: 'desktop', props: 橫列屬性 })
+  expect(await 隱藏時.find({ type: 'Svg' })).toBeUndefined()
+  await 隱藏時.unmount()
+  // 橫列沒顯示時，時間過去也不定時讀檔、不跑 agy
+  await 時鐘.advance(10000)
+  expect(紀錄讀取次數).toBe(1)
+  expect(agy指令紀錄).toEqual([])
+
+  // 叫出橫列後馬上讀一次 agy 額度與模型清單
+  await $.command.run({ command: 'cli-panel', args: '' } as never)
+  await 時鐘.settle()
+  // 兩個指令同時啟動，先後不固定，排序後比對
+  expect(agy指令紀錄.map(指令 => 指令[1]).sort()).toEqual(['models', 'usage'])
+
+  // 之後每 3 秒檢查 Codex，但紀錄檔大小與修改時間沒變，就沿用上次結果不重讀
+  await 時鐘.advance(3000)
+  await 時鐘.advance(3000)
+  expect(紀錄讀取次數).toBe(1)
+
+  // 輸入框上方橫列：GPT 與 AGY 兩個 LOGO 加外圈額度，按齒輪打開面板
+  const 橫列 = await $.ui.mount({
+    plugin: 'cli-panel',
+    component: 'AbovePrompt',
+    surface: 'desktop',
+    props: 橫列屬性,
+  })
+  // 兩家各一張圖，狀態與額度寫在各自的說明文字裡；GPT 工作中，LOGO 有呼吸動畫
+  const HUD圖示 = await 橫列.findAll({ type: 'Svg' })
+  expect(HUD圖示).toHaveLength(2)
+  expect(JSON.stringify(HUD圖示[0])).toContain('GPT 工作中 3 分鐘，每週額度剩 67%')
+  expect(JSON.stringify(HUD圖示[0])).toContain('animate')
+  expect(JSON.stringify(HUD圖示[1])).toContain('AGY 閒置，Gemini 5 小時額度剩 100%，Gemini 每週額度剩 80%')
+  // 左側文字：Codex 在工作顯示經過時間，agy 閒置顯示模型與推理深度
+  const 左側 = JSON.stringify(await 橫列.findAll({ type: 'Text' }))
+  expect(左側).toContain('Codex 工作中 3 分鐘')
+  expect(左側).toContain('Gemini 4 Hydrogen')
+  await 橫列.press({ key: 'codex-settings' })
+  expect(開啟紀錄).toEqual(['cli-panel'])
+
+  // 按「關閉」收起橫列
+  await 橫列.press({ key: 'codex-hide' })
+  expect(await 橫列.find({ type: 'Svg' })).toBeUndefined()
+  await 橫列.unmount()
+  let ui = await $.ui.mount({ ...面板, surface: 'desktop' })
+  // 測試環境裡已開著的面板不會跟著狀態重畫，換設定後重開一次再操作
+  const 重開面板 = async () => {
+    await ui.unmount()
+    ui = await $.ui.mount({ ...面板, surface: 'desktop' })
+  }
+
+  // 工作中：已執行 3 分鐘、額度 33%；兩張卡片各有一個額度圓環 LOGO，Codex 的在呼吸
+  expect((await ui.find({ type: 'Text', text: /工作中/ }))?.text).toBe('工作中 · 已執行 3 分鐘')
+  const 圖示們 = await ui.findAll({ type: 'Svg' })
+  expect(圖示們).toHaveLength(2)
+  expect(JSON.stringify(圖示們[0])).toContain('GPT 工作中 3 分鐘')
+  expect(JSON.stringify(圖示們[0])).toContain('animate')
+  expect(JSON.stringify(圖示們[1])).toContain('AGY 閒置')
+  // 測試環境把 Progress 畫成 Box 加 Text
+  expect(await ui.find({ type: 'Text', text: /剩 67%/ })).toBeDefined()
+
+  // agy 卡片：直接呼叫安裝位置的 agy.exe usage，額度翻成中文標籤，沒用過的額度寫「尚未使用」
+  const agy執行檔 = 'C:\\Users\\t\\AppData\\Local\\agy\\bin\\agy.exe'
+  expect(agy指令紀錄.some(指令 => 指令[0] === agy執行檔 && 指令[1] === 'usage')).toBe(true)
+  expect(agy指令紀錄.some(指令 => 指令[0] === agy執行檔 && 指令[1] === 'models')).toBe(true)
+  expect(await ui.find({ type: 'Text', text: /剩 80%/ })).toBeDefined()
+  // Claude／GPT 額度只用一行文字，和 Gemini 長條一樣 5 小時在前（agy usage 輸出是每週在前）
+  expect(await ui.find({ type: 'Text', text: 'Claude／GPT：5 小時 90%・每週 100%' })).toBeDefined()
+  // 卡片標題用全名 Antigravity
+  expect(await ui.find({ type: 'Text', text: 'Antigravity' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /讀取失敗/ })).toBeUndefined()
+
+  // 改推理深度 → 寫回 config.toml，帶版本避免覆蓋別人的寫入
+  await $.ui.select({ plugin: 'cli-panel', key: 'effort', value: 'max' })
+  const 最後寫入 = 寫入紀錄[寫入紀錄.length - 1]
+  expect(路徑(最後寫入?.path ?? '')).toBe(`${家}/config.toml`)
+  expect(最後寫入?.text).toContain('model_reasoning_effort = "max"')
+  expect(最後寫入?.ifVersion).toBe(7)
+
+  // 換成不支援 ultra 的模型 → 推理深度一起改成該模型最高等級
+  await $.ui.select({ plugin: 'cli-panel', key: 'model', value: 'gpt-6-luna' })
+  const 換模型 = 寫入紀錄[寫入紀錄.length - 1]
+  expect(換模型?.text).toContain('model = "gpt-6-luna"')
+  expect(換模型?.text).toContain('model_reasoning_effort = "max"')
+
+  // 關快速模式 → 刪掉 service_tier
+  await $.ui.select({ plugin: 'cli-panel', key: 'fast', value: 'off' })
+  expect(寫入紀錄[寫入紀錄.length - 1]?.text.includes('service_tier')).toBe(false)
+
+  // agy 換模型 → 保留目前推理深度 Low，寫回 settings.json 的 model（標籤），其他設定保留，帶版本
+  const agy寫入 = () => 寫入紀錄[寫入紀錄.length - 1]
+  await $.ui.select({ plugin: 'cli-panel', key: 'agy-model', value: 'Gemini 4 Neon' })
+  expect(路徑(agy寫入()?.path ?? '')).toBe('C:/Users/t/.gemini/antigravity-cli/settings.json')
+  expect(JSON.parse(agy寫入()?.text ?? '{}')).toEqual({ permissions: { allow: ['Bash(ls)'] }, model: 'Gemini 4 Neon (Low)' })
+  expect(agy寫入()?.ifVersion).toBe(7)
+
+  // agy 改推理深度
+  await 重開面板()
+  await $.ui.select({ plugin: 'cli-panel', key: 'agy-effort', value: 'High' })
+  expect(JSON.parse(agy寫入()?.text ?? '{}').model).toBe('Gemini 4 Neon (High)')
+
+  // Orchestrator：模型本身沒有推理深度選單，改出現決策、執行各一組「模型＋深度」
+  // （兩張卡片各一個使用開關、Codex 三個、agy 模型一個、決策兩個、執行兩個）
+  await 重開面板()
+  await $.ui.select({ plugin: 'cli-panel', key: 'agy-model', value: 'Orchestrator (Neon)' })
+  expect(JSON.parse(agy寫入()?.text ?? '{}').model).toBe('Orchestrator (Neon)')
+  await 重開面板()
+  expect(await ui.findAll({ type: 'Select' })).toHaveLength(10)
+
+  // 決策模型換 Carbon → 寫進 orchestrator.planner，深度沒指定就用 High
+  await $.ui.select({ plugin: 'cli-panel', key: 'agy-planner', value: 'Gemini 4 Carbon' })
+  expect(JSON.parse(agy寫入()?.text ?? '{}').orchestrator).toEqual({ planner: 'Gemini 4 Carbon (High)' })
+
+  // 執行模型沒設定時選深度 → 用預設的 Hydrogen 加上這個深度
+  await 重開面板()
+  await $.ui.select({ plugin: 'cli-panel', key: 'agy-executor-effort', value: 'Medium' })
+  expect(JSON.parse(agy寫入()?.text ?? '{}').orchestrator).toEqual({ planner: 'Gemini 4 Carbon (High)', executor: 'Gemini 4 Hydrogen (Medium)' })
+
+  // 決策改回「agy 預設」→ 只刪掉 planner，執行模型保留
+  await 重開面板()
+  await $.ui.select({ plugin: 'cli-panel', key: 'agy-planner', value: '' })
+  expect(JSON.parse(agy寫入()?.text ?? '{}').orchestrator).toEqual({ executor: 'Gemini 4 Hydrogen (Medium)' })
+
+  // 選「agy 預設」→ 刪掉 model 鍵，其他設定保留
+  await 重開面板()
+  await $.ui.select({ plugin: 'cli-panel', key: 'agy-model', value: '' })
+  expect(JSON.parse(agy寫入()?.text ?? '{}')).toEqual({
+    permissions: { allow: ['Bash(ls)'] },
+    orchestrator: { executor: 'Gemini 4 Hydrogen (Medium)' },
+  })
+
+  // 所有寫入都成功，沒有出現「沒有寫入」的提示
+  expect(提示紀錄.filter(提示 => 提示.includes('沒有寫入'))).toEqual([])
+
+  await ui.unmount()
+
+  // 小視窗：只有兩家的圖示與狀態，沒有下拉選單
+  const 小 = await $.ui.mount({ ...面板, props: { ...面板.props, placement: 'widget' }, surface: 'desktop' })
+  expect(await 小.findAll({ type: 'Svg' })).toHaveLength(2)
+  expect(await 小.find({ type: 'Text', text: /工作中/ })).toBeDefined()
+  expect(await 小.findAll({ type: 'Select' })).toHaveLength(0)
+  await 小.unmount()
+})
+
+test('Codex 與 agy 都沒安裝：HUD 與面板只顯示提示，也不會去跑 agy', async ($, on) => {
+  on('command.register', () => ({ value: { command: 'cli-panel' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('env.get', (_, e) => {
+    if (e.name === 'USERPROFILE') return { value: 'C:\\Users\\t' }
+    if (e.name === 'LOCALAPPDATA') return { value: 'C:\\Users\\t\\AppData\\Local' }
+    return { value: undefined }
+  })
+  on('clock.after', () => ({ value: undefined }))
+  on('clock.every', () => ({ value: undefined }))
+  on('clock.now', () => ({ value: 現在 }))
+  on('fs.exists', () => ({ value: false }))
+  const 執行紀錄: string[][] = []
+  on('process.run', (_, e) => {
+    執行紀錄.push([...e.argv])
+    return { value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.command.run({ command: 'cli-panel', args: '' } as never)
+
+  const 橫列 = await $.ui.mount({
+    plugin: 'cli-panel',
+    component: 'AbovePrompt',
+    surface: 'desktop',
+    props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 6, bodyColumns: 80, scroll: { offset: 0, bodyRows: 6 }, view: {} },
+  })
+  expect(await 橫列.find({ type: 'Svg' })).toBeUndefined()
+  // HUD 用 Agy，側邊面板用 Antigravity
+  expect(await 橫列.find({ type: 'Text', text: '沒有偵測到 Codex 或 Agy' })).toBeDefined()
+  await 橫列.unmount()
+
+  const ui = await $.ui.mount({ ...面板, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /沒有偵測到 Codex 或 Antigravity/ })).toBeDefined()
+  expect(await ui.findAll({ type: 'Select' })).toHaveLength(0)
+  await ui.unmount()
+  expect(執行紀錄).toEqual([])
+})
+
+test('agy 沒有設定檔：問 agy 實際模型，Orchestrator 選單照樣出現', async ($, on) => {
+  on('command.register', () => ({ value: { command: 'cli-panel' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('env.get', (_, e) => {
+    if (e.name === 'USERPROFILE') return { value: 'C:\\Users\\t' }
+    if (e.name === 'LOCALAPPDATA') return { value: 'C:\\Users\\t\\AppData\\Local' }
+    return { value: undefined }
+  })
+  const 時鐘 = mock.clock(on, { now: 現在 })
+  // 沒裝 Codex、agy 有裝但沒有 settings.json
+  on('fs.exists', (_, e) => ({ value: e.path.endsWith('agy.exe') }))
+  const 執行紀錄: string[][] = []
+  on('process.run', (_, e) => {
+    執行紀錄.push([...e.argv])
+    let 輸出 = agy額度輸出
+    if (e.argv[1] === 'models') 輸出 = agy模型輸出
+    if (e.argv[1] === '-p') 輸出 = 'gemini-pro-orchestrator-neon\tOrchestrator (Neon)\r\n'
+    return { value: { exitCode: 0, stdout: 輸出, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  // 開新對話不啟動 agy
+  expect(執行紀錄).toEqual([])
+
+  // 沒開過狀態列就直接開面板：第一次畫面板才去讀 agy，讀完重開面板看結果
+  const 先開 = await $.ui.mount({ ...面板, surface: 'desktop' })
+  await 時鐘.settle()
+  await 先開.unmount()
+  const ui = await $.ui.mount({ ...面板, surface: 'desktop' })
+  // 只有 agy 一張卡片
+  expect(await ui.findAll({ type: 'Svg' })).toHaveLength(1)
+  const 選單 = JSON.stringify(await ui.findAll({ type: 'Select' }))
+  expect(選單).toContain('（Antigravity 預設：Orchestrator (Neon)）')
+  expect(選單).toContain('agy-planner')
+  expect(選單).toContain('agy-executor')
+  await ui.unmount()
+  expect(執行紀錄.filter(指令 => 指令[1] === '-p' && 指令[2] === '/model')).toHaveLength(1)
+})
+
+test('執行 codex exec 時自動顯示狀態列，其他 codex 指令不會', async ($, on) => {
+  on('command.register', () => ({ value: { command: 'cli-panel' } }))
+  // 開場偵測到 Codex 與 agy 都有裝，HUD 才會畫圖示
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('env.get', () => ({ value: undefined }))
+  on('fs.exists', () => ({ value: true }))
+  on('clock.after', () => ({ value: undefined }))
+  on('clock.every', () => ({ value: undefined }))
+  on('clock.now', () => ({ value: 現在 }))
+  on('tool.call', () => ({ result: {} }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const 屬性 = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 6, bodyColumns: 80, scroll: { offset: 0, bodyRows: 6 }, view: {} }
+  const 看狀態列 = async () => {
+    const 橫列 = await $.ui.mount({ plugin: 'cli-panel', component: 'AbovePrompt', surface: 'desktop', props: 屬性 })
+    const 文字 = await 橫列.find({ type: 'Svg' })
+    await 橫列.unmount()
+    return 文字
+  }
+
+  await $.tool.call({ tool: 'PowerShell', command: 'codex features list' })
+  expect(await 看狀態列()).toBeUndefined()
+
+  await $.tool.call({ tool: 'PowerShell', command: 'codex exec --skip-git-repo-check "畫一張圖"' })
+  expect(await 看狀態列()).toBeDefined()
+})
+
+test('執行 agy -p 後面板回到閒置並記下上次工作時間，agy usage 不算工作', async ($, on) => {
+  on('command.register', () => ({ value: { command: 'cli-panel' } }))
+  on('clock.now', () => ({ value: 現在 }))
+  on('env.get', (_, e) => ({ value: e.name === 'LOCALAPPDATA' ? 'C:\\Users\\t\\AppData\\Local' : undefined }))
+  on('fs.exists', () => ({ value: true }))
+  on('clock.after', () => ({ value: undefined }))
+  on('clock.every', () => ({ value: undefined }))
+  on('process.run', () => ({ value: { exitCode: 0, stdout: agy額度輸出, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  const 屬性 = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 6, bodyColumns: 80, scroll: { offset: 0, bodyRows: 6 }, view: {} }
+  const 看狀態列 = async () => {
+    const 橫列 = await $.ui.mount({ plugin: 'cli-panel', component: 'AbovePrompt', surface: 'desktop', props: 屬性 })
+    const 圖 = await 橫列.find({ type: 'Svg' })
+    await 橫列.unmount()
+    return 圖
+  }
+  // Codex 卡片也有「閒置」，agy 卡片排在最後，取最後一個
+  const 看agy狀態 = async () => {
+    const ui = await $.ui.mount({ ...面板, surface: 'desktop' })
+    const 全部 = await ui.findAll({ type: 'Text', text: /^(工作中|閒置)/ })
+    await ui.unmount()
+    return 全部[全部.length - 1]?.text
+  }
+
+  // shortcut: 狀態列顯示時，在工具呼叫中途開面板會讓測試框架自己等自己，所以只驗證跑完後的狀態；
+  // 執行中的「AGY 工作中」畫面由 register.test 的 HUD 測試涵蓋
+  on('tool.call', () => ({ result: {} }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  // agy usage 不是無頭模式，不算工作，也不會叫出狀態列
+  await $.tool.call({ tool: 'PowerShell', command: 'agy usage' })
+  expect(await 看agy狀態()).toBe('閒置')
+  expect(await 看狀態列()).toBeUndefined()
+
+  await $.tool.call({ tool: 'PowerShell', command: '& "$env:LOCALAPPDATA\\agy\\bin\\agy.exe" -p "整理這個資料夾"' })
+  expect(await 看agy狀態()).toBe('閒置 · 上次工作 12/7 17:00')
+})
+
+test('執行 agy -p 時自動顯示狀態列', async ($, on) => {
+  on('command.register', () => ({ value: { command: 'cli-panel' } }))
+  // 開場偵測到 Codex 與 agy 都有裝，HUD 才會畫圖示
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('env.get', () => ({ value: undefined }))
+  on('fs.exists', () => ({ value: true }))
+  on('clock.after', () => ({ value: undefined }))
+  on('clock.every', () => ({ value: undefined }))
+  on('clock.now', () => ({ value: 現在 }))
+  on('tool.call', () => ({ result: {} }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const 屬性 = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 6, bodyColumns: 80, scroll: { offset: 0, bodyRows: 6 }, view: {} }
+  const 看狀態列 = async () => {
+    const 橫列 = await $.ui.mount({ plugin: 'cli-panel', component: 'AbovePrompt', surface: 'desktop', props: 屬性 })
+    const 圖 = await 橫列.find({ type: 'Svg' })
+    await 橫列.unmount()
+    return 圖
+  }
+
+  expect(await 看狀態列()).toBeUndefined()
+  await $.tool.call({ tool: 'Bash', command: 'agy -p "整理這個資料夾"' })
+  expect(await 看狀態列()).toBeDefined()
+})
+
+test('側邊面板關掉 Codex：不讀檔、HUD 不顯示；重新打開馬上讀', async ($, on) => {
+  on('command.register', () => ({ value: { command: 'cli-panel' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('env.get', (_, e) => {
+    if (e.name === 'USERPROFILE') return { value: 'C:\\Users\\t' }
+    if (e.name === 'LOCALAPPDATA') return { value: 'C:\\Users\\t\\AppData\\Local' }
+    return { value: undefined }
+  })
+  const 時鐘 = mock.clock(on, { now: 現在 })
+  // 上次對話把 Codex 關掉了
+  mock.store(on, { enabledTools: { codex: false, agy: true } })
+  on('fs.exists', () => ({ value: true }))
+  const 路徑 = (原始: string) => 原始.replace(/\\/g, '/')
+  on('fs.list', (_, e) => {
+    if (路徑(e.path) === `${家}/sessions`) return { value: [{ name: '2026', kind: 'dir', size: 0, mtimeMs: 0 }] as FsEntry[] }
+    if (路徑(e.path) === `${家}/sessions/2026`) return { value: [{ name: '12', kind: 'dir', size: 0, mtimeMs: 0 }] as FsEntry[] }
+    if (路徑(e.path) === `${家}/sessions/2026/12`) return { value: [{ name: '07', kind: 'dir', size: 0, mtimeMs: 0 }] as FsEntry[] }
+    return { value: [{ name: 'rollout-a.jsonl', kind: 'file', size: 紀錄.length, mtimeMs: 現在 - 5000 }] as FsEntry[] }
+  })
+  const Codex讀檔: string[] = []
+  on('fs.read', (_, e) => {
+    if (路徑(e.path).includes('/.codex/')) Codex讀檔.push(路徑(e.path))
+    if (e.path.endsWith('config.toml')) return { value: 設定 }
+    if (e.path.endsWith('models_cache.json')) return { value: 模型快取 }
+    if (e.path.endsWith('settings.json')) return { value: '{"model":"Gemini 4 Neon (High)"}' }
+    return { value: 紀錄 }
+  })
+  on('process.run', (_, e) => {
+    const 輸出 = e.argv[1] === 'models' ? agy模型輸出 : agy額度輸出
+    return { value: { exitCode: 0, stdout: 輸出, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  const 橫列屬性 = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 6, bodyColumns: 80, scroll: { offset: 0, bodyRows: 6 }, view: {} }
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.command.run({ command: 'cli-panel', args: '' } as never)
+  await 時鐘.settle()
+  await 時鐘.advance(3000)
+  // Codex 關著：開場和每 3 秒的檢查都不碰 ~/.codex
+  expect(Codex讀檔).toEqual([])
+
+  // HUD 只剩 Agy 一個 LOGO
+  const 橫列 = await $.ui.mount({ plugin: 'cli-panel', component: 'AbovePrompt', surface: 'desktop', props: 橫列屬性 })
+  expect(await 橫列.findAll({ type: 'Svg' })).toHaveLength(1)
+  await 橫列.unmount()
+
+  // 側邊面板：Codex 只剩帶開關的小卡片
+  let ui = await $.ui.mount({ ...面板, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: '已關閉 · 不檢查也不顯示在 HUD' })).toBeDefined()
+  expect(JSON.stringify(await ui.findAll({ type: 'Select' }))).toContain('codex-enabled')
+
+  // 重新打開：馬上讀 Codex，重開面板後出現完整卡片
+  await $.ui.select({ plugin: 'cli-panel', key: 'codex-enabled', value: 'on' })
+  await 時鐘.settle()
+  expect(Codex讀檔.some(檔 => 檔.endsWith('config.toml'))).toBe(true)
+  await ui.unmount()
+  ui = await $.ui.mount({ ...面板, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: '已關閉 · 不檢查也不顯示在 HUD' })).toBeUndefined()
+  expect(await ui.findAll({ type: 'Svg' })).toHaveLength(2)
+  await ui.unmount()
+})

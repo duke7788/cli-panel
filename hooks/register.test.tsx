@@ -1,0 +1,213 @@
+import { expect, test } from 'claude-code/testing'
+
+import type { AgySnapshot, CodexSnapshot } from '../types'
+import { Codex顯示名稱, 左側段落們, 拆解agy模型, 挑選agy標籤, 改寫頂層設定, 解析agy額度, 解析紀錄尾段, 讀取頂層設定, 額度橫列圖 } from './register'
+
+const 設定 = [
+  'model = "gpt-6.2-sol"',
+  'model_reasoning_effort = "ultra"',
+  'service_tier = "priority"',
+  '',
+  '[profiles.fast]',
+  'model = "gpt-6-luna"',
+  '',
+].join('\r\n')
+
+test('只改頂層設定，不動 [區段] 裡的同名鍵，保留 CRLF', async () => {
+  const 改後 = 改寫頂層設定(設定, 'model', 'gpt-6.2-astra')
+  expect(讀取頂層設定(改後, 'model')).toBe('gpt-6.2-astra')
+  expect(改後.includes('[profiles.fast]\r\nmodel = "gpt-6-luna"')).toBe(true)
+})
+
+test('關閉快速模式會刪掉該行，再打開會補回', async () => {
+  const 關 = 改寫頂層設定(設定, 'service_tier', null)
+  expect(讀取頂層設定(關, 'service_tier')).toBe(null)
+  expect(關.includes('service_tier')).toBe(false)
+  const 開 = 改寫頂層設定(關, 'service_tier', 'priority')
+  expect(讀取頂層設定(開, 'service_tier')).toBe('priority')
+})
+
+test('拒絕可能破壞 TOML 的值', async () => {
+  expect(() => 改寫頂層設定(設定, 'model', 'x"\nevil = "1')).toThrow()
+})
+
+test('從紀錄尾段判斷工作中與額度', async () => {
+  const 尾段 = [
+    'cut-off half line"}',
+    '{"timestamp":"2026-12-07T08:00:00.000Z","type":"event_msg","payload":{"type":"task_started"}}',
+    '{"timestamp":"2026-12-07T08:00:05.000Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":33.0,"window_minutes":10080,"resets_at":1796891397}}}}',
+  ].join('\n')
+  const 工作 = 解析紀錄尾段(尾段)
+  expect(工作.開始時間).toBe(Date.parse('2026-12-07T08:00:00.000Z'))
+  expect(工作.結束時間).toBe(null)
+  expect(工作.額度?.視窗).toEqual([{ usedPercent: 33, windowMinutes: 10080, resetsAt: 1796891397000 }])
+
+  const 完成 = 解析紀錄尾段(
+    尾段 + '\n{"timestamp":"2026-12-07T08:01:00.000Z","type":"event_msg","payload":{"type":"task_complete"}}',
+  )
+  expect((完成.結束時間 ?? 0) > (完成.開始時間 ?? 0)).toBe(true)
+})
+
+test('Plus 方案：5 小時與每週額度都讀出來，短週期排前面', async () => {
+  // 不依賴 primary／secondary 哪個是哪個，故意把每週放在 primary
+  const 尾段 =
+    '{"timestamp":"2026-12-07T08:00:05.000Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":12.0,"window_minutes":10080,"resets_at":1796891397},"secondary":{"used_percent":41.6,"window_minutes":300,"resets_at":1796600000}}}}'
+  const 視窗 = 解析紀錄尾段(尾段).額度?.視窗 ?? []
+  expect(視窗.map(項 => 項.windowMinutes)).toEqual([300, 10080])
+  expect(視窗[0]?.usedPercent).toBe(41.6)
+})
+
+test('解析 agy usage：中文標籤、1970 的重置時間當成尚未使用、略過看不懂的列', async () => {
+  const 輸出 = [
+    'Gemini Models\tWeekly Limit Remaining\t80%\t2026-12-15T01:32:26Z',
+    'Claude and GPT models\tFive Hour Limit Remaining\t100%\t1970-01-01T00:00:00Z',
+    'Some warning line',
+    '',
+  ].join('\r\n')
+  expect(解析agy額度(輸出)).toEqual([
+    { label: 'Gemini 每週', remainingPercent: 80, resetsAt: Date.parse('2026-12-15T01:32:26Z') },
+    { label: 'Claude／GPT 5 小時', remainingPercent: 100, resetsAt: null },
+  ])
+})
+
+const Codex基本: CodexSnapshot = {
+  isInstalled: true,
+  isWorking: false,
+  runMinutes: null,
+  lastWorkAt: null,
+  quotas: [],
+  quotaUpdatedAt: null,
+  model: 'gpt-6.2-sol',
+  effort: 'max',
+  isFast: false,
+  models: [],
+  error: null,
+}
+const agy基本: AgySnapshot = {
+  isInstalled: true,
+  runningCount: 0,
+  startedAt: null,
+  runMinutes: null,
+  lastWorkAt: null,
+  quotas: [
+    { label: 'Gemini 5 小時', remainingPercent: 100, resetsAt: null },
+    { label: 'Gemini 每週', remainingPercent: 80, resetsAt: null },
+    { label: 'Claude／GPT 每週', remainingPercent: 5, resetsAt: null },
+  ],
+  quotaUpdatedAt: null,
+  models: [],
+  model: '',
+  planner: '',
+  executor: '',
+  defaultModel: '',
+  error: null,
+}
+const 五小時黃 = 'stroke="#EF9F27"'
+const 每週綠 = 'stroke="#5DCAA5"'
+
+test('HUD：GPT Plus 上半 5 小時黃、下半每週綠，從左側起點；AGY 只看 Gemini', async () => {
+  const Plus = 額度橫列圖(
+    {
+      ...Codex基本,
+      quotas: [
+        { usedPercent: 60, windowMinutes: 300, resetsAt: null },
+        { usedPercent: 33, windowMinutes: 10080, resetsAt: null },
+      ],
+    },
+    agy基本,
+  )
+  expect(Plus.說明).toBe('GPT 閒置，5 小時額度剩 40%，每週額度剩 67%，AGY 閒置，Gemini 5 小時額度剩 100%，Gemini 每週額度剩 80%')
+  // 兩個 28px 圖示加中間 8px
+  expect(Plus.寬).toBe(64)
+  expect(Plus.圖).toContain('width="28" height="28"')
+  // 上下半圈都從左側 (4,30) 起點；上半順時針（sweep 1）、下半逆時針（sweep 0）
+  expect(Plus.圖).toContain(`d="M4 30 A26 26 0 0 1 56 30" fill="none" ${五小時黃} stroke-width="6" pathLength="100" stroke-dasharray="40 100"`)
+  expect(Plus.圖).toContain(`d="M4 30 A26 26 0 0 0 56 30" fill="none" ${每週綠} stroke-width="6" pathLength="100" stroke-dasharray="67 100"`)
+  // 剩很少也不變色：沒有紅色
+  expect(Plus.圖.includes('#E24B4A')).toBe(false)
+  // 都閒置時沒有呼吸動畫，LOGO 是灰色
+  expect(Plus.圖.includes('<animate')).toBe(false)
+  expect(Plus.圖).toContain('stroke="#888780"')
+})
+
+test('HUD：GPT Pro 只有每週額度，整圈綠色、從 12 點逆時針；工作中 LOGO 呼吸', async () => {
+  const Pro = 額度橫列圖(
+    { ...Codex基本, isWorking: true, runMinutes: 3, quotas: [{ usedPercent: 28, windowMinutes: 10080, resetsAt: null }] },
+    { ...agy基本, runningCount: 1 },
+  )
+  expect(Pro.說明).toBe('GPT 工作中 3 分鐘，每週額度剩 72%，AGY 工作中，Gemini 5 小時額度剩 100%，Gemini 每週額度剩 80%')
+  expect(Pro.圖).toContain(`<circle cx="30" cy="30" r="26" fill="none" ${每週綠} stroke-width="6" pathLength="100" stroke-dasharray="72 100" transform="translate(60 0) scale(-1 1) rotate(-90 30 30)"/>`)
+  // 兩家都在工作：各有一個呼吸動畫，LOGO 變亮
+  expect((Pro.圖.match(/<animate attributeName="opacity"/g) ?? []).length).toBe(2)
+  expect(Pro.圖.includes('#888780')).toBe(false)
+})
+
+test('HUD：只畫有安裝的那幾家，都沒裝時寬度是 0', async () => {
+  const 只有agy = 額度橫列圖({ ...Codex基本, isInstalled: false }, agy基本)
+  expect(只有agy.寬).toBe(28)
+  expect(只有agy.說明).toBe('AGY 閒置，Gemini 5 小時額度剩 100%，Gemini 每週額度剩 80%')
+  // 只剩一個圖示
+  expect((只有agy.圖.match(/viewBox="0 0 60 60"/g) ?? []).length).toBe(1)
+
+  const 只有GPT = 額度橫列圖(Codex基本, { ...agy基本, isInstalled: false })
+  expect(只有GPT.寬).toBe(28)
+  expect(只有GPT.說明).toBe('GPT 閒置')
+
+  const 都沒裝 = 額度橫列圖({ ...Codex基本, isInstalled: false }, { ...agy基本, isInstalled: false })
+  expect(都沒裝).toEqual({ 圖: '', 寬: 0, 說明: '沒有偵測到 Codex 或 Agy' })
+})
+
+test('HUD 左側：兩家各自判斷，閒置顯示模型，工作中顯示經過時間', async () => {
+  const agy有模型 = { ...agy基本, model: 'Gemini 4 Neon (XHigh)' }
+
+  // 都閒置：各自的模型與推理深度
+  expect(左側段落們(Codex基本, agy有模型)).toEqual([
+    { 種類: 'GPT', 主文字: 'GPT 6.2 Sol', 副文字: 'Max', 工作中: false },
+    { 種類: 'AGY', 主文字: 'Gemini 4 Neon', 副文字: 'XHigh', 工作中: false },
+  ])
+
+  // 只有 agy 在工作：Codex 照樣顯示模型；快速模式開著時加上「· 快速」
+  expect(左側段落們({ ...Codex基本, isFast: true }, { ...agy有模型, runningCount: 1, runMinutes: 2 })).toEqual([
+    { 種類: 'GPT', 主文字: 'GPT 6.2 Sol', 副文字: 'Max · 快速', 工作中: false },
+    { 種類: 'AGY', 主文字: 'Agy 工作中 2 分鐘', 副文字: '', 工作中: true },
+  ])
+
+  // 兩家同時工作：兩段都是工作狀態
+  expect(左側段落們({ ...Codex基本, isWorking: true, runMinutes: 3 }, { ...agy有模型, runningCount: 1, runMinutes: 0 })).toEqual([
+    { 種類: 'GPT', 主文字: 'Codex 工作中 3 分鐘', 副文字: '', 工作中: true },
+    { 種類: 'AGY', 主文字: 'Agy 工作中 0 分鐘', 副文字: '', 工作中: true },
+  ])
+
+  // 沒裝 Codex、agy 沒設定模型：用 agy 回報的實際模型
+  expect(左側段落們({ ...Codex基本, isInstalled: false }, { ...agy基本, defaultModel: 'Orchestrator (Neon)' })).toEqual([
+    { 種類: 'AGY', 主文字: 'Orchestrator (Neon)', 副文字: '', 工作中: false },
+  ])
+})
+
+test('HUD：還沒有額度紀錄時只畫底軌，不會出錯', async () => {
+  const 空 = 額度橫列圖(Codex基本, { ...agy基本, quotas: [] })
+  expect(空.說明).toBe('GPT 閒置，AGY 閒置')
+  // 沒有任何填色的弧線
+  expect(空.圖.includes('stroke-dasharray')).toBe(false)
+})
+
+test('agy 模型標籤：拆出推理深度；換模型時保留深度，沒有就用 High', async () => {
+  expect(拆解agy模型('Gemini 4 Neon (XHigh)')).toEqual({ 模型: 'Gemini 4 Neon', 深度: 'XHigh' })
+  // 括號裡不是推理深度的，整個當模型名稱
+  expect(拆解agy模型('Orchestrator (Neon)')).toEqual({ 模型: 'Orchestrator (Neon)', 深度: '' })
+
+  const 清單 = ['Gemini 4 Neon (High)', 'Gemini 4 Neon (Low)', 'Gemini 4 Carbon (Medium)', 'Gemini 4 Carbon (High)', 'Orchestrator (Neon)']
+  expect(挑選agy標籤(清單, 'Gemini 4 Neon', 'Low')).toBe('Gemini 4 Neon (Low)')
+  expect(挑選agy標籤(清單, 'Gemini 4 Carbon', 'Low')).toBe('Gemini 4 Carbon (High)')
+  expect(挑選agy標籤(清單, 'Orchestrator (Neon)', 'Low')).toBe('Orchestrator (Neon)')
+  expect(挑選agy標籤(清單, '不存在的模型', 'Low')).toBe('')
+})
+
+test('Codex 顯示名稱：去掉 -、首字大寫，gpt 寫成 GPT、xhigh 寫成 XHigh', async () => {
+  expect(Codex顯示名稱('gpt-6.2-sol')).toBe('GPT 6.2 Sol')
+  expect(Codex顯示名稱('gpt-6-luna')).toBe('GPT 6 Luna')
+  expect(Codex顯示名稱('xhigh')).toBe('XHigh')
+  expect(Codex顯示名稱('ultra')).toBe('Ultra')
+  // 沒讀到設定時的中文預設字樣原樣保留
+  expect(Codex顯示名稱('（預設）')).toBe('（預設）')
+})
