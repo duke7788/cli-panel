@@ -25,9 +25,9 @@ export type AgyQuota = { label: string; remainingPercent: number; resetsAt: numb
 export type AgySnapshot = {
   // 官方安裝位置有 agy.exe 才算有裝；沒裝時面板與 HUD 都不顯示
   isInstalled: boolean
-  // 同時可能有好幾個 agy -p 在跑，用數量判斷工作中
-  runningCount: number
-  // 最早一個還在跑的任務的開始時間；經過時間由 hooks/elapsed.tsx 每秒自己算
+  // 有任何一個 agy -p 任務還在跑
+  isWorking: boolean
+  // 最新一個還在跑的任務的開始時間（和 Codex 相同）；經過時間由 hooks/elapsed.tsx 每秒自己算
   startedAt: number | null
   lastWorkAt: number | null
   quotas: AgyQuota[]
@@ -54,8 +54,8 @@ declare module 'claude-code' {
       isBandShown: boolean
       agySnapshot: Shaped<AgySnapshot>
       enabledTools: EnabledTools
-      // 上次按重新整理（或打開狀態列時自動重讀）的時間，側邊面板顯示「更新於」
-      refreshedAt: number | null
+      // 正在全部重讀（按重新整理或打開狀態列時），側邊面板顯示「更新中…」
+      isRefreshing: boolean
     }
   }
 }

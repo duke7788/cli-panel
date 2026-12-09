@@ -98,9 +98,11 @@ test('面板畫出 Codex 與 agy 卡片、額度，選單會寫回設定檔', as
     if (路徑(e.path) === `${家}/sessions/2026/12`) return { value: [{ name: '07', kind: 'dir', size: 0, mtimeMs: 0 }] as FsEntry[] }
     return { value: [{ name: 'rollout-a.jsonl', kind: 'file', size: 紀錄.length, mtimeMs: 現在 - 5000 }] as FsEntry[] }
   })
+  // config.toml 寫入後，下次讀到的就是新內容
+  let Codex設定 = 設定
   let 紀錄讀取次數 = 0
   on('fs.read', (_, e) => {
-    if (e.path.endsWith('config.toml')) return { value: 設定 }
+    if (e.path.endsWith('config.toml')) return { value: Codex設定 }
     if (e.path.endsWith('models_cache.json')) return { value: 模型快取 }
     if (e.path.endsWith('settings.json')) return { value: agy設定 }
     紀錄讀取次數++
@@ -108,9 +110,16 @@ test('面板畫出 Codex 與 agy 卡片、額度，選單會寫回設定檔', as
   })
   on('fs.exists', () => ({ value: true }))
   on('fs.stat', () => ({ value: { kind: 'file', size: 設定.length, mtimeMs: 現在, isLink: false, version: 7 } }))
+  // 每次寫入設定檔前，會先把上一版複製成備份
+  const 備份紀錄: string[] = []
+  on('fs.copy', (_, e) => {
+    備份紀錄.push(路徑(e.to))
+    return { value: undefined }
+  })
   on('fs.write', (_, e) => {
     寫入紀錄.push({ path: e.path, text: e.text, ifVersion: e.ifVersion })
     if (e.path.endsWith('settings.json')) agy設定 = e.text
+    if (e.path.endsWith('config.toml')) Codex設定 = e.text
     // 帶 ifVersion 的寫入要回報新版本，否則引擎當成寫入失敗
     return { value: { isSet: true, version: 8 } }
   })
@@ -155,15 +164,15 @@ test('面板畫出 Codex 與 agy 卡片、額度，選單會寫回設定檔', as
     surface: 'desktop',
     props: 橫列屬性,
   })
-  // 兩家各一張圖，狀態與額度寫在各自的說明文字裡；GPT 工作中，LOGO 有呼吸動畫
+  // 兩家各一張圖，狀態與額度寫在各自的說明文字裡；Codex 工作中，LOGO 有呼吸動畫
   const HUD圖示 = await 橫列.findAll({ type: 'Svg' })
   expect(HUD圖示).toHaveLength(2)
   // 08:57 開始，現在是 09:10 多（前面隱藏時過了 10 秒、打開後又過了 10 分 6 秒）
-  expect(JSON.stringify(HUD圖示[0])).toContain('GPT 工作中，每週額度剩 67%')
+  expect(JSON.stringify(HUD圖示[0])).toContain('Codex 工作中，每週額度剩 67%')
   expect(JSON.stringify(HUD圖示[0])).toContain('animate')
   // 圖示用一般圖片畫，不用內嵌框架（isInteractive），重畫時才不會重新載入而閃動
   expect(JSON.stringify(HUD圖示).includes('isInteractive')).toBe(false)
-  expect(JSON.stringify(HUD圖示[1])).toContain('AGY 閒置，Gemini 5 小時額度剩 100%，Gemini 每週額度剩 80%')
+  expect(JSON.stringify(HUD圖示[1])).toContain('Antigravity 閒置，Gemini 5 小時額度剩 100%，Gemini 每週額度剩 80%')
   // 左側文字：Codex 在工作，經過時間交給 elapsed.tsx 從 08:57 開始自己跳秒；agy 閒置顯示模型與推理深度
   const 計時 = JSON.stringify(await 橫列.findAll({ type: 'Client' }))
   expect(計時).toContain('elapsed.tsx')
@@ -176,11 +185,11 @@ test('面板畫出 Codex 與 agy 卡片、額度，選單會寫回設定檔', as
   await 時鐘.settle()
   expect(agy指令紀錄.length).toBe(打開時的agy指令數 + 2)
 
-  await 橫列.press({ key: 'codex-settings' })
+  await 橫列.press({ key: 'cli-settings' })
   expect(開啟紀錄).toEqual(['cli-panel'])
 
   // 按「關閉」收起橫列
-  await 橫列.press({ key: 'codex-hide' })
+  await 橫列.press({ key: 'cli-hide' })
   expect(await 橫列.find({ type: 'Svg' })).toBeUndefined()
   await 橫列.unmount()
   let ui = await $.ui.mount({ ...面板, surface: 'desktop' })
@@ -196,13 +205,14 @@ test('面板畫出 Codex 與 agy 卡片、額度，選單會寫回設定檔', as
   expect(面板計時).toContain(`"開始時間":${Date.parse('2026-12-07T08:57:00.000Z')}`)
   const 圖示們 = await ui.findAll({ type: 'Svg' })
   expect(圖示們).toHaveLength(2)
-  expect(JSON.stringify(圖示們[0])).toContain('GPT 工作中')
-  // 最上方一列：更新時間與重新整理按鈕（現在 09:10:16 是本機 17:10:16）
-  expect(await ui.find({ type: 'Text', text: '更新於 17:10:16' })).toBeDefined()
+  expect(JSON.stringify(圖示們[0])).toContain('Codex 工作中')
+  // 最上方一列只剩重新整理按鈕（重讀完就不顯示「更新中…」）；更新時間寫在兩張卡片的額度下方（現在 09:10 是本機 17:10）
+  expect(await ui.find({ type: 'Text', text: '更新中…' })).toBeUndefined()
+  expect(await ui.findAll({ type: 'Text', text: '額度更新於 12/7 17:10' })).toHaveLength(2)
   expect(JSON.stringify(await ui.findAll({ type: 'Button' }))).toContain('pane-refresh')
   expect(JSON.stringify(圖示們[0])).toContain('animate')
   expect(JSON.stringify(圖示們).includes('isInteractive')).toBe(false)
-  expect(JSON.stringify(圖示們[1])).toContain('AGY 閒置')
+  expect(JSON.stringify(圖示們[1])).toContain('Antigravity 閒置')
   // 測試環境把 Progress 畫成 Box 加 Text
   expect(await ui.find({ type: 'Text', text: /剩 67%/ })).toBeDefined()
 
@@ -216,6 +226,10 @@ test('面板畫出 Codex 與 agy 卡片、額度，選單會寫回設定檔', as
   // 卡片標題用全名 Antigravity
   expect(await ui.find({ type: 'Text', text: 'Antigravity' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /讀取失敗/ })).toBeUndefined()
+  // 模型與推理深度選單顯示和狀態列一樣的寫法，值仍是設定檔用的代號
+  const Codex選單 = JSON.stringify(await ui.findAll({ type: 'Select' }))
+  expect(Codex選單).toContain('{"value":"gpt-6.2-sol","label":"GPT 6.2 Sol"}')
+  expect(Codex選單).toContain('{"value":"ultra","label":"Ultra"}')
 
   // 改推理深度 → 寫回 config.toml，帶版本避免覆蓋別人的寫入
   await $.ui.select({ plugin: 'cli-panel', key: 'effort', value: 'max' })
@@ -229,6 +243,22 @@ test('面板畫出 Codex 與 agy 卡片、額度，選單會寫回設定檔', as
   const 換模型 = 寫入紀錄[寫入紀錄.length - 1]
   expect(換模型?.text).toContain('model = "gpt-6-luna"')
   expect(換模型?.text).toContain('model_reasoning_effort = "max"')
+  // 每次寫入前都把上一版備份在旁邊
+  expect(備份紀錄[備份紀錄.length - 1]).toBe(`${家}/config.toml.bak-cli-panel`)
+
+  // 寫入後畫面要換成新值：重開面板再選回原本的模型，會真的寫回去（狀態沒更新的話會被當成沒變而略過）
+  await 時鐘.settle()
+  await 重開面板()
+  await $.ui.select({ plugin: 'cli-panel', key: 'model', value: 'gpt-6.2-sol' })
+  expect(寫入紀錄[寫入紀錄.length - 1]?.text).toContain('model = "gpt-6.2-sol"')
+
+  // 選「Codex 預設」→ 刪掉 model 那一行
+  await 時鐘.settle()
+  await 重開面板()
+  await $.ui.select({ plugin: 'cli-panel', key: 'model', value: '（預設）' })
+  expect(寫入紀錄[寫入紀錄.length - 1]?.text.includes('model = ')).toBe(false)
+  await 時鐘.settle()
+  await 重開面板()
 
   // 關快速模式 → 刪掉 service_tier
   await $.ui.select({ plugin: 'cli-panel', key: 'fast', value: 'off' })
@@ -409,7 +439,7 @@ test('agy：讀紀錄檔判斷工作中，背景執行也看得到；agy usage �
   const 路徑 = (原始: string) => 原始.replace(/\\/g, '/')
   const 紀錄資料夾 = 'C:/Users/t/.gemini/antigravity-cli/log'
   // 任務 16:57:00 開始、最後一行 16:59:59（本機時間），檔案 1 秒前寫入 → 已跑 3 分鐘；查額度的紀錄沒有 Print mode
-  let 任務紀錄 = 'I1207 16:57:00.000000       1 printmode.go:209] Print mode: starting (promptLength=10)\nI1207 16:59:59.000000       9 server.go:1] 工作中'
+  let 任務紀錄 = 'I1207 16:57:00.000000       1 printmode.go:209] Print mode: starting (promptLength=10)\nI1207 16:57:01.500000       1 session.go:204] Print mode: conversation=abc, sending message\nI1207 16:59:59.000000       9 server.go:1] 工作中'
   let 任務修改時間 = 現在 - 1000
   const 額度紀錄 = 'I1207 16:59:57.000000       1 server.go:1] ListConversations\nI1207 16:59:58.000000       1 server.go:5144] Language server shutting down'
   on('fs.list', (_, e) => {
@@ -700,4 +730,51 @@ test('Codex 額度直接向官方查，不用對話紀錄裡的額度；開新�
   expect(查詢腳本).toHaveLength(2)
   expect(提示.some(項 => 項.startsWith('Codex 額度沒有更新'))).toBe(true)
   expect(await 看HUD文字()).toContain('每週額度剩 63%')
+})
+
+test('模型清單讀不到：設定檔的模型與額度照樣顯示，錯誤訊息不會被平常的檢查清掉', async ($, on) => {
+  on('command.register', () => ({ value: { command: 'cli-panel' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('env.get', (_, e) => {
+    if (e.name === 'USERPROFILE') return { value: 'C:\\Users\\t' }
+    return { value: undefined }
+  })
+  const 時鐘 = mock.clock(on, { now: 現在 })
+  // 只看 Codex
+  mock.store(on, { enabledTools: { codex: true, agy: false } })
+  on('fs.exists', () => ({ value: true }))
+  const 路徑 = (原始: string) => 原始.replace(/\\/g, '/')
+  const 閒置紀錄 = '{"timestamp":"2026-12-06T01:35:00.000Z","type":"event_msg","payload":{"type":"token_count"}}'
+  on('fs.list', (_, e) => {
+    if (路徑(e.path) === `${家}/sessions`) return { value: [{ name: '2026', kind: 'dir', size: 0, mtimeMs: 0 }] as FsEntry[] }
+    if (路徑(e.path) === `${家}/sessions/2026`) return { value: [{ name: '12', kind: 'dir', size: 0, mtimeMs: 0 }] as FsEntry[] }
+    if (路徑(e.path) === `${家}/sessions/2026/12`) return { value: [{ name: '07', kind: 'dir', size: 0, mtimeMs: 0 }] as FsEntry[] }
+    return { value: [{ name: 'rollout-old.jsonl', kind: 'file', size: 閒置紀錄.length, mtimeMs: 現在 - 1000 }] as FsEntry[] }
+  })
+  on('fs.read', (_, e) => {
+    if (e.path.endsWith('config.toml')) return { value: 設定 }
+    // 模型清單檔壞掉
+    if (e.path.endsWith('models_cache.json')) return { value: '不是 JSON' }
+    return { value: 閒置紀錄 }
+  })
+  on('process.run', () => Codex額度回應(37))
+  const 橫列屬性 = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 6, bodyColumns: 80, scroll: { offset: 0, bodyRows: 6 }, view: {} }
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.command.run({ command: 'cli-panel', args: '' } as never)
+  await 時鐘.settle()
+  // 平常每 3 秒的檢查跑過兩次
+  await 時鐘.advance(6000)
+
+  // 模型清單讀不到，設定檔的模型與官方的額度不受影響
+  const 橫列 = await $.ui.mount({ plugin: 'cli-panel', component: 'AbovePrompt', surface: 'desktop', props: 橫列屬性 })
+  const HUD = JSON.stringify(await 橫列.findAll({ type: 'Text' })) + JSON.stringify(await 橫列.findAll({ type: 'Svg' }))
+  await 橫列.unmount()
+  expect(HUD).toContain('GPT 6.2 Sol')
+  expect(HUD).toContain('每週額度剩 63%')
+
+  // 錯誤訊息還留在面板上
+  const ui = await $.ui.mount({ ...面板, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /讀取失敗：讀不到模型清單/ })).toBeDefined()
+  await ui.unmount()
 })

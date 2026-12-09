@@ -6,6 +6,9 @@ import type { AgyQuota, AgySnapshot, CodexSnapshot, EnabledTools, ModelOption, Q
 const 面板 = 'cli-panel'
 const 面板標題 = 'CLI 狀態'
 
+// config.toml 沒寫模型或推理深度時的顯示字樣，也是面板選單裡「Codex 預設」那一項的值
+const Codex預設 = '（預設）'
+
 const 初始快照: CodexSnapshot = {
   isInstalled: false,
   isWorking: false,
@@ -24,8 +27,8 @@ const 快照 = atom({ plugin: 'cli-panel', key: 'snapshot' } as const, 初始快
   shape: 'snapshot-5',
 })
 
-// 上次重新整理的時間，側邊面板最上方顯示「更新於」
-const 上次更新 = atom({ plugin: 'cli-panel', key: 'refreshedAt' } as const, null as number | null)
+// 正在全部重讀時，側邊面板最上方顯示「更新中…」
+const 更新中 = atom({ plugin: 'cli-panel', key: 'isRefreshing' } as const, false)
 
 // 輸入框上方橫列平常隱藏，/cli-panel 叫出、按「關閉」收起
 const 顯示橫列 = atom({ plugin: 'cli-panel', key: 'isBandShown' } as const, false)
@@ -36,7 +39,7 @@ const 開關存放鍵 = 'enabledTools'
 
 const 初始agy快照: AgySnapshot = {
   isInstalled: false,
-  runningCount: 0,
+  isWorking: false,
   startedAt: null,
   lastWorkAt: null,
   quotas: [],
@@ -49,7 +52,7 @@ const 初始agy快照: AgySnapshot = {
   error: null,
 }
 // 欄位變動時換 shape 標籤，舊版存下的值會被當成初始值
-const agy快照 = atom({ plugin: 'cli-panel', key: 'agySnapshot' } as const, 初始agy快照, { shape: 'agy-6' })
+const agy快照 = atom({ plugin: 'cli-panel', key: 'agySnapshot' } as const, 初始agy快照, { shape: 'agy-7' })
 // ===== 輸入框上方橫列的 HUD：GPT 與 AGY 兩個 LOGO，外圈顯示額度 =====
 
 // 橫列、面板、文字版一律顯示剩餘額度
@@ -111,8 +114,8 @@ export function GPT圖示資料(codex: CodexSnapshot): 圖示資料 {
 
   const 說明: string[] = []
   // 說明不放經過時間：說明是圖示的屬性，每秒變動會讓桌面版重新載入圖示、LOGO 閃爍；時間只顯示在旁邊的文字
-  if (codex.isWorking) 說明.push('GPT 工作中')
-  else 說明.push('GPT 閒置')
+  if (codex.isWorking) 說明.push('Codex 工作中')
+  else 說明.push('Codex 閒置')
   if (五小時剩餘 !== null) 說明.push(`5 小時額度剩 ${五小時剩餘}%`)
   if (每週剩餘 !== null) 說明.push(`每週額度剩 ${每週剩餘}%`)
 
@@ -128,10 +131,10 @@ export function AGY圖示資料(agy: AgySnapshot): 圖示資料 {
   // 只看 Gemini 的額度，上 5 小時、下每週
   const 五小時剩餘 = agy.quotas.find(額度 => 額度.label === 'Gemini 5 小時')?.remainingPercent ?? null
   const 每週剩餘 = agy.quotas.find(額度 => 額度.label === 'Gemini 每週')?.remainingPercent ?? null
-  const 工作中 = agy.runningCount > 0
+  const 工作中 = agy.isWorking
 
   // 說明不放經過時間，理由同 GPT
-  const 說明 = [工作中 ? 'AGY 工作中' : 'AGY 閒置']
+  const 說明 = [工作中 ? 'Antigravity 工作中' : 'Antigravity 閒置']
   if (五小時剩餘 !== null) 說明.push(`Gemini 5 小時額度剩 ${五小時剩餘}%`)
   if (每週剩餘 !== null) 說明.push(`Gemini 每週額度剩 ${每週剩餘}%`)
 
@@ -144,9 +147,9 @@ export function AGY圖示資料(agy: AgySnapshot): 圖示資料 {
 }
 
 // 一個圖示：工作中 LOGO 變亮並慢慢明暗起伏，閒置時是灰色
-function 額度圖示(x: number, 大小: number, 資料: 圖示資料): string {
+function 額度圖示(大小: number, 資料: 圖示資料): string {
   const 呼吸 = 資料.工作中 ? '<animate attributeName="opacity" values="0.4;1;0.4" dur="1.8s" repeatCount="indefinite"/>' : ''
-  return `<svg x="${x}" y="0" width="${大小}" height="${大小}" viewBox="0 0 60 60">${資料.圓環}<g>${資料.標誌}${呼吸}</g></svg>`
+  return `<svg x="0" y="0" width="${大小}" height="${大小}" viewBox="0 0 60 60">${資料.圓環}<g>${資料.標誌}${呼吸}</g></svg>`
 }
 
 // 外掛拿不到 Claude 的深淺主題，改由 SVG 自己看系統偏好：淺色時把淺色 LOGO、深色底軌換成對比夠的顏色
@@ -161,32 +164,9 @@ const 淺色主題配色 =
 
 // 面板卡片標題旁、HUD 每一段前面的單一圖示
 export function 單一圖示圖(資料: 圖示資料, 大小: number): string {
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${大小} ${大小}" width="${大小}" height="${大小}">${淺色主題配色}${額度圖示(0, 大小, 資料)}</svg>`
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${大小} ${大小}" width="${大小}" height="${大小}">${淺色主題配色}${額度圖示(大小, 資料)}</svg>`
 }
 
-// 不畫底色，透出橫列原本的背景；只畫有安裝的那幾家，都沒裝時寬度是 0
-export function 額度橫列圖(codex: CodexSnapshot, agy: AgySnapshot): { 圖: string; 寬: number; 說明: string } {
-  const 各家: 圖示資料[] = []
-  if (codex.isInstalled) 各家.push(GPT圖示資料(codex))
-  if (agy.isInstalled) 各家.push(AGY圖示資料(agy))
-  if (!各家.length) return { 圖: '', 寬: 0, 說明: '沒有偵測到 Codex 或 Agy' }
-
-  // 圖示並排，中間留 8
-  let 圖 = ''
-  const 說明: string[] = []
-  for (let i = 0; i < 各家.length; i++) {
-    const 資料 = 各家[i]!
-    圖 += 額度圖示(i * (圖示大小 + 8), 圖示大小, 資料)
-    說明.push(...資料.說明)
-  }
-  const 寬 = 各家.length * 圖示大小 + (各家.length - 1) * 8
-
-  return {
-    圖: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${寬} ${圖示大小}" width="${寬}" height="${圖示大小}">${淺色主題配色}${圖}</svg>`,
-    寬,
-    說明: 說明.join('，'),
-  }
-}
 
 // Codex 的代號改成和 agy 標籤一樣的寫法：去掉 -、每個英文字首字大寫，gpt 寫成 GPT，xhigh 寫成 XHigh
 // 例：gpt-6.2-sol → GPT 6.2 Sol，ultra → Ultra
@@ -220,7 +200,7 @@ export function 左側段落們(codex: CodexSnapshot, agy: AgySnapshot): 左側�
   }
 
   if (agy.isInstalled) {
-    if (agy.runningCount > 0) {
+    if (agy.isWorking) {
       段落.push({ 種類: 'AGY', 主文字: 'Agy 工作中', 副文字: '', 工作中: true, 開始時間: agy.startedAt })
     } else {
       // 沒設定模型時用 agy 回報的實際模型
@@ -383,7 +363,7 @@ async function 讀取模型清單($: EngineInterface, 資料夾: string): Promis
 // 每個紀錄檔上次讀到的大小、修改時間與解析結果；重新載入 mod 時清空，最多重讀一次
 const 紀錄快取 = new Map<string, { 大小: number; 修改時間: number; 摘要: 紀錄摘要 }>()
 
-// 重置時間已過的額度當成已恢復：Codex 要下次工作才會寫新數字，agy 要下次查額度才知道，先在畫面上顯示恢復
+// 重置時間已過的額度當成已恢復：兩家都要下次查額度才知道新數字，先在畫面上顯示恢復
 function 套用重置<T extends { resetsAt: number | null }>(額度們: T[], 現在: number, 恢復: (額度: T) => T): T[] {
   const 結果: T[] = []
   for (const 額度 of 額度們) {
@@ -411,16 +391,29 @@ async function 輪詢($: EngineInterface, 完整: boolean, 查額度 = 完整): 
     if (!(await read($, 快照)).isInstalled) await update($, 快照, 舊 => ({ ...舊, isInstalled: true }))
 
     // 設定檔：模型、推理深度、快速模式；只在完整重讀時讀，其他時候沿用上次的值
+    // 設定檔與模型清單各自讀：其中一個讀不到就沿用上次的值、記下錯誤，不影響工作狀態與額度
     let 設定: { 模型: string; 推理深度: string; 快速模式: boolean } | null = null
+    let 模型清單: ModelOption[] | null = null
+    let 讀取錯誤: string | null = null
     if (完整) {
-      const 設定文字 = await $.fs.read(`${資料夾}/config.toml`)
-      設定 = {
-        模型: 讀取頂層設定(設定文字, 'model') ?? '（預設）',
-        推理深度: 讀取頂層設定(設定文字, 'model_reasoning_effort') ?? '（預設）',
-        快速模式: 讀取頂層設定(設定文字, 'service_tier') === 'priority',
+      try {
+        // 還沒有 config.toml（剛裝好 Codex）時全部當成預設
+        const 設定路徑 = `${資料夾}/config.toml`
+        const 設定文字 = (await $.fs.exists(設定路徑)) ? await $.fs.read(設定路徑) : ''
+        設定 = {
+          模型: 讀取頂層設定(設定文字, 'model') ?? Codex預設,
+          推理深度: 讀取頂層設定(設定文字, 'model_reasoning_effort') ?? Codex預設,
+          快速模式: 讀取頂層設定(設定文字, 'service_tier') === 'priority',
+        }
+      } catch (錯誤) {
+        讀取錯誤 = `讀不到 config.toml：${錯誤 instanceof Error ? 錯誤.message : String(錯誤)}`
+      }
+      try {
+        模型清單 = await 讀取模型清單($, 資料夾)
+      } catch (錯誤) {
+        讀取錯誤 = `讀不到模型清單：${錯誤 instanceof Error ? 錯誤.message : String(錯誤)}`
       }
     }
-    const 模型清單 = 完整 ? await 讀取模型清單($, 資料夾) : null
 
     // 對話紀錄：找最近兩天資料夾裡最新的幾個 rollout 檔
     // shortcut: 只看最新一年、最新一個月的最後兩天，跨月午夜前後幾分鐘可能漏看
@@ -441,7 +434,9 @@ async function 輪詢($: EngineInterface, 完整: boolean, 查額度 = 完整): 
     let 開始時間: number | null = null
     let 最近活動: number | null = null
     const 尾段長度 = 262144
-    const 這次看的檔案 = 候選檔案.slice(0, 5)
+    // 看最新的 20 個：工作中的紀錄檔修改時間停在建檔時間，只看 5 個時，長任務會被後來開的新對話擠出去
+    // 大小沒變的檔案沿用上次結果不重讀，多看幾個幾乎不多花時間
+    const 這次看的檔案 = 候選檔案.slice(0, 20)
     for (const 檔 of 這次看的檔案) {
       // 大小沒變就沿用上次的解析結果，不重讀檔案；Codex 寫檔時大小會變，修改時間不會
       let 摘要: 紀錄摘要
@@ -472,7 +467,9 @@ async function 輪詢($: EngineInterface, 完整: boolean, 查額度 = 完整): 
         紀錄快取.set(檔.路徑, { 大小: 檔.大小, 修改時間: 檔.修改時間, 摘要 })
       }
       const 最後活動 = 摘要.最後時間 ?? 檔.修改時間
-      if (最近活動 === null || 最後活動 > 最近活動) 最近活動 = 最後活動
+      // 下過指令的對話才算「上次工作」（和 agy 相同）；只開著 Codex 沒下指令的不算
+      const 有任務 = 摘要.開始時間 !== null || 摘要.結束時間 !== null
+      if (有任務 && (最近活動 === null || 最後活動 > 最近活動)) 最近活動 = 最後活動
       // 30 分鐘沒有新紀錄就不算工作中，避免 Codex 異常中斷、沒寫結束標記時一直顯示工作中
       if (現在 - 最後活動 > 30 * 60 * 1000) continue
 
@@ -518,12 +515,15 @@ async function 輪詢($: EngineInterface, 完整: boolean, 查額度 = 完整): 
       effort: 設定 ? 設定.推理深度 : 舊.effort,
       isFast: 設定 ? 設定.快速模式 : 舊.isFast,
       models: 模型清單 ?? 舊.models,
-      error: null,
+      // 錯誤只在完整重讀時更新；平常只看紀錄檔的檢查不清掉它，訊息才看得到
+      error: 完整 ? 讀取錯誤 : 舊.error,
     }
     if (JSON.stringify(新) !== JSON.stringify(舊)) await update($, 快照, () => 新)
     // 任務剛結束：重讀一次，額度才是這次任務用完後的數字
     if (舊.isWorking && !工作中) void 輪詢($, true)
   } catch (錯誤) {
+    // 平常只看紀錄檔的檢查讀不到就下次再試（和 agy 相同），完整重讀才顯示錯誤
+    if (!完整) return
     const 訊息 = 錯誤 instanceof Error ? 錯誤.message : String(錯誤)
     if ((await read($, 快照)).error !== 訊息) await update($, 快照, 舊 => ({ ...舊, error: 訊息 }))
   }
@@ -535,14 +535,16 @@ async function 寫入設定($: EngineInterface, 變更: { 鍵: string; 值: stri
   try {
     const 資料夾 = await 取得Codex資料夾($)
     const 設定路徑 = `${資料夾}/config.toml`
-    const 備份路徑 = `${資料夾}/config.toml.bak-codex-panel`
+    let 設定文字 = ''
+    let version: number | undefined
 
-    // 第一次修改前先備份
-    if (!(await $.fs.exists(備份路徑))) await $.fs.copy(設定路徑, 備份路徑)
-
+    // 檔案存在時，每次修改前都把目前內容備份成上一版（覆蓋舊備份），改壞了可以退回一步
     // 讀取時記下版本，寫入時若檔案已被別人改過就放棄，避免覆蓋 Codex 自己的寫入
-    const { version } = await $.fs.stat(設定路徑)
-    let 設定文字 = await $.fs.read(設定路徑)
+    if (await $.fs.exists(設定路徑)) {
+      await $.fs.copy(設定路徑, `${設定路徑}.bak-cli-panel`)
+      version = (await $.fs.stat(設定路徑)).version
+      設定文字 = await $.fs.read(設定路徑)
+    }
     for (const 項 of 變更) 設定文字 = 改寫頂層設定(設定文字, 項.鍵, 項.值)
     if (version === undefined) await $.fs.write(設定路徑, 設定文字)
     else await $.fs.write(設定路徑, 設定文字, { ifVersion: version })
@@ -552,7 +554,8 @@ async function 寫入設定($: EngineInterface, 變更: { 鍵: string; 值: stri
     const 訊息 = 錯誤 instanceof Error ? 錯誤.message : String(錯誤)
     await $.ui.toast(`Codex 設定沒有寫入：${訊息}`)
   }
-  await 輪詢($, false)
+  // 重讀設定檔，狀態列與選單才會換成新值；不查額度
+  await 輪詢($, true, false)
 }
 
 // ===== agy（Antigravity CLI）=====
@@ -596,7 +599,10 @@ function 文字值(值: unknown): string {
   return typeof 值 === 'string' ? 值 : ''
 }
 
-// 讀額度（agy usage）與目前的模型設定（settings.json）
+// 這次載入 mod 後有沒有問過 agy 的預設模型
+let 問過預設模型 = false
+
+// 讀目前的模型設定（settings.json）與額度（agy usage）
 async function 讀取agy狀態($: EngineInterface): Promise<void> {
   // 側邊面板關掉 Agy 時不啟動 agy
   if (!(await read($, 啟用)).agy) return
@@ -610,23 +616,33 @@ async function 讀取agy狀態($: EngineInterface): Promise<void> {
     // 先標成有裝，後面讀取失敗時卡片仍會出現並顯示錯誤
     await update($, agy快照, 舊 => (舊.isInstalled ? 舊 : { ...舊, isInstalled: true }))
 
-    const 結果 = await $.process.run([執行檔, 'usage'], { timeoutMs: 30000 })
-    if (結果.exitCode !== 0) throw new Error(結果.stderr.trim() || `agy usage 結束代碼 ${結果.exitCode}`)
-    const 額度 = 解析agy額度(結果.stdout)
-    if (!額度.length) throw new Error('看不懂 agy usage 的輸出')
-
+    // 先讀本機的模型設定並寫入狀態，再查額度：額度查不到（例如斷網）時模型照樣顯示
     // 模型存在 model 鍵；Orchestrator 的決策、執行模型存在 orchestrator.planner／executor，跟預設相同時 agy 不會寫入
     const 設定路徑 = await 取得agy設定路徑($)
     let 設定: Record<string, unknown> = {}
     if (await $.fs.exists(設定路徑)) 設定 = JSON.parse(await $.fs.read(設定路徑))
     const 協調 = (設定.orchestrator ?? {}) as Record<string, unknown>
     const 模型 = 文字值(設定.model)
+    const 決策 = 文字值(協調.planner)
+    const 執行 = 文字值(協調.executor)
+    await update($, agy快照, 舊 =>
+      舊.model === 模型 && 舊.planner === 決策 && 舊.executor === 執行 ? 舊 : { ...舊, model: 模型, planner: 決策, executor: 執行 },
+    )
 
-    // 沒設定模型時問 agy 實際用哪個，推理深度選單才知道要列什麼；只問一次，結果不影響額度顯示
+    const 結果 = await $.process.run([執行檔, 'usage'], { timeoutMs: 30000 })
+    if (結果.exitCode !== 0) throw new Error(結果.stderr.trim() || `agy usage 結束代碼 ${結果.exitCode}`)
+    const 額度 = 解析agy額度(結果.stdout)
+    if (!額度.length) throw new Error('看不懂 agy usage 的輸出')
+
+    // 沒設定模型時問 agy 實際用哪個，推理深度選單才知道要列什麼；結果不影響額度顯示
+    // 每次載入 mod 只問一次、不永久沿用：agy 更新後預設模型可能換了
     let 預設模型 = (await read($, agy快照)).defaultModel
-    if (!模型 && !預設模型) {
+    if (!模型 && !問過預設模型) {
       const 回報 = await $.process.run([執行檔, '-p', '/model'], { timeoutMs: 30000 })
-      if (回報.exitCode === 0) 預設模型 = (回報.stdout.split(/\r?\n/)[0]?.split('\t')[1] ?? '').trim()
+      if (回報.exitCode === 0) {
+        預設模型 = (回報.stdout.split(/\r?\n/)[0]?.split('\t')[1] ?? '').trim()
+        問過預設模型 = true
+      }
     }
 
     const 現在 = await $.clock.now()
@@ -635,9 +651,6 @@ async function 讀取agy狀態($: EngineInterface): Promise<void> {
       isInstalled: true,
       quotas: 額度,
       quotaUpdatedAt: 現在,
-      model: 模型,
-      planner: 文字值(協調.planner),
-      executor: 文字值(協調.executor),
       defaultModel: 預設模型,
       error: null,
     }))
@@ -698,10 +711,9 @@ async function 寫入agy設定($: EngineInterface, 鍵: 'model' | 'planner' | 'e
     let 設定: Record<string, unknown> = {}
     let 版本: number | undefined
 
-    // 檔案存在時，第一次修改前先備份，並記下版本，寫入時若被 agy 改過就放棄
+    // 檔案存在時，每次修改前都把目前內容備份成上一版（覆蓋舊備份），並記下版本，寫入時若被 agy 改過就放棄
     if (await $.fs.exists(設定路徑)) {
-      const 備份路徑 = `${設定路徑}.bak-cli-panel`
-      if (!(await $.fs.exists(備份路徑))) await $.fs.copy(設定路徑, 備份路徑)
+      await $.fs.copy(設定路徑, `${設定路徑}.bak-cli-panel`)
       版本 = (await $.fs.stat(設定路徑)).version
       設定 = JSON.parse(await $.fs.read(設定路徑))
     }
@@ -724,15 +736,16 @@ async function 寫入agy設定($: EngineInterface, 鍵: 'model' | 'planner' | 'e
 
     await update($, agy快照, 舊 => ({ ...舊, [鍵]: 標籤 }))
     const 項目 = 鍵 === 'model' ? '預設模型' : `${協調角色[鍵].名稱}模型`
-    await $.ui.toast(`agy ${項目}已更新，下次執行就會套用`)
+    await $.ui.toast(`Antigravity ${項目}已更新，下次執行就會套用`)
   } catch (錯誤) {
     const 訊息 = 錯誤 instanceof Error ? 錯誤.message : String(錯誤)
-    await $.ui.toast(`agy 設定沒有寫入：${訊息}`)
+    await $.ui.toast(`Antigravity 設定沒有寫入：${訊息}`)
   }
 }
 
 // ===== agy 工作狀態：讀 agy 每次執行留下的紀錄檔 =====
-// 每次執行 agy 都會在 log 資料夾留一個 cli-日期_時間.log：有「Print mode: starting」才是 agy -p 任務（agy usage 等不算），
+// 每次執行 agy 都會在 log 資料夾留一個 cli-日期_時間.log：有「Print mode: starting」而且送出訊息（sending message）才是 agy -p 任務
+// （agy usage 沒有 Print mode；agy -p "/model" 這類斜線指令不送出訊息，都不算），
 // 結束時會寫「Language server shutting down」。背景執行、終端機或其他對話裡跑的 agy -p 都看得到
 
 export type agy紀錄摘要 = { 是任務: boolean; 已結束: boolean; 經過毫秒: number }
@@ -754,10 +767,8 @@ export function 解析agy紀錄(內容: string): agy紀錄摘要 {
     const 時刻 = 行內時刻(行)
     if (時刻 !== null) 最後時刻 = 時刻
     // 多執行緒同時寫入時行可能黏在一起，取不到時刻就用前一行的
-    if (!是任務 && 行.includes('Print mode: starting')) {
-      是任務 = true
-      開始時刻 = 時刻 ?? 最後時刻
-    }
+    if (開始時刻 === null && 行.includes('Print mode: starting')) 開始時刻 = 時刻 ?? 最後時刻
+    if (開始時刻 !== null && 行.includes('sending message')) 是任務 = true
     if (行.includes('Language server shutting down')) 已結束 = true
   }
 
@@ -778,8 +789,8 @@ async function 檢查agy工作($: EngineInterface): Promise<void> {
     if (!(await $.fs.exists(資料夾))) return
     const 現在 = await $.clock.now()
 
-    let 執行中 = 0
-    let 最早開始: number | null = null
+    let 工作中 = false
+    let 最新開始: number | null = null
     let 最近任務: number | null = null
     const 這次看的檔案: string[] = []
     for (const 項 of await $.fs.list(資料夾)) {
@@ -801,10 +812,11 @@ async function 檢查agy工作($: EngineInterface): Promise<void> {
 
       if (最近任務 === null || 項.mtimeMs > 最近任務) 最近任務 = 項.mtimeMs
       if (摘要.已結束) continue
-      執行中++
+      工作中 = true
       // agy 的修改時間會跟著寫入更新，約等於最後一行的時間，往回推就是開始時間
+      // 同時有好幾個任務時，顯示最新開始的那個（和 Codex 相同）
       const 開始 = 項.mtimeMs - 摘要.經過毫秒
-      if (最早開始 === null || 開始 < 最早開始) 最早開始 = 開始
+      if (最新開始 === null || 開始 > 最新開始) 最新開始 = 開始
     }
 
     // 快取只留這次看得到的檔案
@@ -814,12 +826,12 @@ async function 檢查agy工作($: EngineInterface): Promise<void> {
 
     // 先算出新狀態，和目前的比對，內容變了才寫入（工作中每秒都會跑，寫入會讓畫面重畫、按鈕閃動）
     const 舊 = await read($, agy快照)
-    let 開始 = 執行中 > 0 ? 最早開始 : null
+    let 開始 = 工作中 ? 最新開始 : null
     // 開始時間是用修改時間往回推的，每次寫入會差幾毫秒；差不到 2 秒就沿用上次的，狀態才不會每秒變
     if (開始 !== null && 舊.startedAt !== null && Math.abs(開始 - 舊.startedAt) < 2000) 開始 = 舊.startedAt
     const 新: AgySnapshot = {
       ...舊,
-      runningCount: 執行中,
+      isWorking: 工作中,
       startedAt: 開始,
       // 只取到分鐘，任務寫紀錄時才不會一直變
       lastWorkAt: 最近任務 !== null ? Math.floor(最近任務 / 60000) * 60000 : 舊.lastWorkAt,
@@ -827,7 +839,7 @@ async function 檢查agy工作($: EngineInterface): Promise<void> {
     }
     if (JSON.stringify(新) !== JSON.stringify(舊)) await update($, agy快照, () => 新)
     // 任務剛結束：重讀額度
-    if (舊.runningCount > 0 && 執行中 === 0) void 讀取agy狀態($)
+    if (舊.isWorking && !工作中) void 讀取agy狀態($)
   } catch {
     // 紀錄檔讀不到不影響其他功能，下次再試
   }
@@ -890,20 +902,38 @@ async function 切換橫列($: EngineInterface, 顯示: boolean): Promise<void> 
   ]
 }
 
+// 上一次檢查還沒跑完就跳過這一次，讀檔慢的時候才不會越疊越多
+let 檢查中 = false
+
 // 有一家在工作時每秒讀紀錄檔，都閒置時每 3 秒一次；經過的秒數由 elapsed.tsx 在畫面那端自己跳，這裡不寫狀態
 async function 每秒檢查($: EngineInterface, 閒置也檢查: boolean): Promise<void> {
-  const 有工作 = (await read($, 快照)).isWorking || (await read($, agy快照)).runningCount > 0
-  if (!有工作 && !閒置也檢查) return
-  await 輪詢($, false)
-  await 檢查agy工作($)
+  if (檢查中) return
+  檢查中 = true
+  try {
+    const 有工作 = (await read($, 快照)).isWorking || (await read($, agy快照)).isWorking
+    if (!有工作 && !閒置也檢查) return
+    await 輪詢($, false)
+    await 檢查agy工作($)
+  } finally {
+    檢查中 = false
+  }
 }
 
-// 打開狀態列、按重新整理時：Codex 設定、模型清單、額度與 agy 額度、模型清單全部重讀，記下更新時間
+// 正在全部重讀時再按重新整理不重複執行（每次都要開 PowerShell 查 Codex、跑兩次 agy）
+let 重讀中 = false
+
+// 打開狀態列、按重新整理時：Codex 設定、模型清單、額度與 agy 額度、模型清單全部重讀；重讀期間側邊面板顯示「更新中…」
 async function 全部重讀($: EngineInterface): Promise<void> {
+  if (重讀中) return
+  重讀中 = true
   agy已讀取 = true
-  await Promise.all([輪詢($, true), 檢查agy工作($), 讀取agy狀態($), 讀取agy模型清單($)])
-  const 現在 = await $.clock.now()
-  await update($, 上次更新, () => 現在)
+  await update($, 更新中, () => true)
+  try {
+    await Promise.all([輪詢($, true), 檢查agy工作($), 讀取agy狀態($), 讀取agy模型清單($)])
+  } finally {
+    重讀中 = false
+    await update($, 更新中, () => false)
+  }
 }
 
 // ===== 時間顯示 =====
@@ -914,9 +944,6 @@ function 時分(毫秒: number): string {
   return `${補零(時間.getHours())}:${補零(時間.getMinutes())}`
 }
 
-function 時分秒(毫秒: number): string {
-  return `${時分(毫秒)}:${String(new Date(毫秒).getSeconds()).padStart(2, '0')}`
-}
 
 function 月日時分(毫秒: number): string {
   const 時間 = new Date(毫秒)
@@ -938,7 +965,7 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'cli-panel',
-      description: '顯示 GPT 與 AGY 狀態列',
+      description: '顯示 Codex 與 Antigravity 狀態列',
     })
 
     // 先讀回上次的使用開關，讀不到（沒存過或存放區無法使用）就兩家都開
@@ -950,6 +977,9 @@ export const register: Register = on => {
     } catch {
       // 沿用預設：兩家都開
     }
+
+    // 重新載入 mod 時若正好在重讀，「更新中…」會留在狀態裡，開場先清掉
+    if (await read($, 更新中)) await update($, 更新中, () => false)
 
     // 開場讀一次 Codex（只讀檔案）；agy 只檢查有沒有安裝，不啟動程式（每次約 1～2 秒），
     // 額度與模型等狀態列或側邊面板第一次打開時才讀；關掉的那一家兩者都跳過
@@ -981,7 +1011,7 @@ export const register: Register = on => {
 
   on('command.run', { command: 'cli-panel' }, async $ => {
     await 切換橫列($, true)
-    return { text: 'GPT 與 AGY 狀態列已顯示在輸入框上方。' }
+    return { text: 'Codex 與 Antigravity 狀態列已顯示在輸入框上方。' }
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
@@ -999,7 +1029,9 @@ export const register: Register = on => {
 
     // 有安裝的每一家一段：額度圓環 LOGO 加上模型或工作狀態，全部靠左；齒輪與 ✕ 靠右
     // 終端機等沒有 Svg 的介面畫不出圓環，改在右邊顯示額度說明文字
-    const 額度圖 = 額度橫列圖(狀態, agy)
+    const 額度說明: string[] = []
+    if (狀態.isInstalled) 額度說明.push(...GPT圖示資料(狀態).說明)
+    if (agy.isInstalled) 額度說明.push(...AGY圖示資料(agy).說明)
     const 段落們 = 左側段落們(狀態, agy)
     const 空白提示 = !開關.codex && !開關.agy ? 'Codex 與 Agy 都已在側邊面板關閉' : '沒有偵測到 Codex 或 Agy'
 
@@ -1044,7 +1076,7 @@ export const register: Register = on => {
             </Box>
           ))}
         </Box>
-        {!('Svg' in 元件) && 段落們.length > 0 && <Text dimColor>{額度圖.說明}</Text>}
+        {!('Svg' in 元件) && 段落們.length > 0 && <Text dimColor>{額度說明.join('，')}</Text>}
         {/* 按鈕沒有圖示屬性：用齒輪與 ✕ 字元當圖示（齒輪加文字樣式選擇符，避免變成彩色 emoji），齒輪字級放大才和 ✕ 平衡。
             不用 role="dismiss"：桌面版會把整列改成提示樣式，按鈕被擠到右上角，無法上下置中 */}
         {/* 三個按鈕包在同一個無間距的 Box，讓重新整理、齒輪與 ✕ 靠在一起（使用者選的 H1 設計） */}
@@ -1052,10 +1084,10 @@ export const register: Register = on => {
           <Button key="cli-refresh" label="重新整理" plain dimColor onPress={() => void 全部重讀($)}>
             <Text>↻</Text>
           </Button>
-          <Button key="codex-settings" label="打開 CLI 狀態面板" plain dimColor onPress={() => void $.ui.open({ id: 面板, title: 面板標題 })}>
+          <Button key="cli-settings" label="打開 CLI 狀態面板" plain dimColor onPress={() => void $.ui.open({ id: 面板, title: 面板標題 })}>
             <Text size="heading">{'⚙︎'}</Text>
           </Button>
-          <Button key="codex-hide" label="關閉 CLI 狀態列" plain dimColor onPress={() => 切換橫列($, false)}>
+          <Button key="cli-hide" label="關閉 CLI 狀態列" plain dimColor onPress={() => 切換橫列($, false)}>
             <Text>✕</Text>
           </Button>
         </Box>
@@ -1069,10 +1101,14 @@ export const register: Register = on => {
     const 狀態 = await read($, 快照)
     const agy = await read($, agy快照)
     const 開關 = await read($, 啟用)
-    const 更新時間 = await read($, 上次更新)
+    const 正在更新 = await read($, 更新中)
 
     // 沒開過狀態列就直接開面板時，第一次畫面板才全部重讀一次；讀完寫入狀態，面板會跟著重畫
-    if (!agy已讀取) void 全部重讀($)
+    // 放進計時器：全部重讀一開始就寫入「更新中…」，畫面繪製當下不能寫狀態
+    if (!agy已讀取) {
+      agy已讀取 = true
+      $.clock.after(0, () => void 全部重讀($))
+    }
 
     // 卡片標題：和 HUD 一樣的額度圓環 LOGO，旁邊是名稱與狀態；終端機等沒有 Svg 的介面只顯示文字
     // 工作中帶開始時間：「已執行 1:23」交給 elapsed.tsx 在畫面那端每秒自己跳，面板不用每秒重畫
@@ -1103,9 +1139,9 @@ export const register: Register = on => {
         ? '閒置'
         : `閒置 · 上次工作 ${月日時分(狀態.lastWorkAt)}`
 
-    const agy開始時間 = agy.runningCount > 0 ? agy.startedAt : null
+    const agy開始時間 = agy.isWorking ? agy.startedAt : null
     const agy狀態說明 =
-      agy.runningCount > 0
+      agy.isWorking
         ? '工作中'
         : agy.lastWorkAt === null
           ? '閒置'
@@ -1156,14 +1192,18 @@ export const register: Register = on => {
 
     // ===== Codex 卡片 =====
 
-    // 下拉選單選項：目前值若不在清單中也要列出，避免選單顯示錯值
-    const 模型選項 = 狀態.models.map(項 => ({ value: 項.slug, label: 項.slug }))
-    if (!模型選項.some(項 => 項.value === 狀態.model)) 模型選項.unshift({ value: 狀態.model, label: 狀態.model })
+    // 下拉選單選項：最前面放「Codex 預設」（選它會刪掉設定檔裡那一行，和 agy 的選單相同）
+    // 目前值若不在清單中也要列出，避免選單顯示錯值
+    const 模型選項 = [{ value: Codex預設, label: '（Codex 預設）' }]
+    // 選單顯示和狀態列一樣的寫法（GPT 6.2 Sol、Ultra），寫入設定檔的值仍是原本的代號
+    for (const 項 of 狀態.models) 模型選項.push({ value: 項.slug, label: Codex顯示名稱(項.slug) })
+    if (!模型選項.some(項 => 項.value === 狀態.model)) 模型選項.push({ value: 狀態.model, label: Codex顯示名稱(狀態.model) })
 
     const 目前模型 = 狀態.models.find(項 => 項.slug === 狀態.model)
     const 可用等級 = 目前模型 ? 目前模型.efforts : ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']
-    const 推理選項 = 可用等級.map(等級 => ({ value: 等級, label: 等級 }))
-    if (!可用等級.includes(狀態.effort)) 推理選項.unshift({ value: 狀態.effort, label: 狀態.effort })
+    const 推理選項 = [{ value: Codex預設, label: '（Codex 預設）' }]
+    for (const 等級 of 可用等級) 推理選項.push({ value: 等級, label: Codex顯示名稱(等級) })
+    if (!推理選項.some(項 => 項.value === 狀態.effort)) 推理選項.push({ value: 狀態.effort, label: Codex顯示名稱(狀態.effort) })
 
     const Codex卡片 = (
       <Box key="codex-card" flexDirection="column" gap="sm" borderStyle="round" padding="md">
@@ -1183,13 +1223,12 @@ export const register: Register = on => {
                 valueText={`剩 ${剩餘百分比(視窗)}%`}
                 color={視窗.windowMinutes !== null && 視窗.windowMinutes < 1440 ? 五小時色 : 每週色}
               />
-              <Text dimColor size="caption">
-                {視窗.resetsAt === null ? '' : `重置於 ${月日時分(視窗.resetsAt)} · `}
-                更新於 {狀態.quotaUpdatedAt === null ? '—' : 月日時分(狀態.quotaUpdatedAt)}
-              </Text>
+              {視窗.resetsAt !== null && <Text dimColor size="caption">{`重置於 ${月日時分(視窗.resetsAt)}`}</Text>}
             </Box>
           ))
         )}
+        {/* 更新時間只寫一次，放在額度下方，和 agy 卡片相同 */}
+        {狀態.quotaUpdatedAt !== null && <Text dimColor size="caption">額度更新於 {月日時分(狀態.quotaUpdatedAt)}</Text>}
 
         <Select
           key="model"
@@ -1198,10 +1237,10 @@ export const register: Register = on => {
           value={狀態.model}
           onSelect={值 => {
             if (值 === 狀態.model) return
-            const 變更 = [{ 鍵: 'model', 值 }]
-            // 新模型不支援目前推理深度時，改用它支援的最高等級
+            const 變更: { 鍵: string; 值: string | null }[] = [{ 鍵: 'model', 值: 值 === Codex預設 ? null : 值 }]
+            // 新模型不支援目前推理深度時，改用它支援的最高等級；推理深度是 Codex 預設時不動
             const 新模型 = 狀態.models.find(項 => 項.slug === 值)
-            if (新模型 && 新模型.efforts.length && !新模型.efforts.includes(狀態.effort)) {
+            if (新模型 && 新模型.efforts.length && 狀態.effort !== Codex預設 && !新模型.efforts.includes(狀態.effort)) {
               變更.push({ 鍵: 'model_reasoning_effort', 值: 新模型.efforts[新模型.efforts.length - 1] ?? 狀態.effort })
             }
             void 寫入設定($, 變更)
@@ -1213,7 +1252,7 @@ export const register: Register = on => {
           options={推理選項}
           value={狀態.effort}
           onSelect={值 => {
-            if (值 !== 狀態.effort) void 寫入設定($, [{ 鍵: 'model_reasoning_effort', 值 }])
+            if (值 !== 狀態.effort) void 寫入設定($, [{ 鍵: 'model_reasoning_effort', 值: 值 === Codex預設 ? null : 值 }])
           }}
         />
         <Select
@@ -1387,9 +1426,9 @@ export const register: Register = on => {
     // 開著的只顯示有安裝的那幾家，每家一張圓角卡片；關掉的顯示帶開關的小卡片
     return (
       <Box flexDirection="column" gap="md">
-        {/* 最上方一列：左邊是上次重新整理的時間，右邊是重新整理按鈕（使用者選的 P1 設計） */}
+        {/* 最上方一列：右邊是重新整理按鈕（使用者選的 P1 設計）；左邊只在重讀期間顯示「更新中…」，更新時間寫在各卡片的額度下方 */}
         <Box flexDirection="row" alignItems="center" justifyContent="space-between">
-          <Text dimColor size="caption">{更新時間 === null ? '尚未重新整理' : `更新於 ${時分秒(更新時間)}`}</Text>
+          <Text dimColor size="caption">{正在更新 ? '更新中…' : ''}</Text>
           <Button key="pane-refresh" label="重新整理" plain dimColor onPress={() => void 全部重讀($)}>
             <Text size="caption">↻ 重新整理</Text>
           </Button>

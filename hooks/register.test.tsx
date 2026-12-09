@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import type { AgySnapshot, CodexSnapshot } from '../types'
 import { 經過時間文字 } from './elapsed'
-import { Codex顯示名稱, 左側段落們, 拆解agy模型, 挑選agy標籤, 改寫頂層設定, 解析agy紀錄, 解析agy額度, 解析Codex額度回應, 解析紀錄尾段, 讀取頂層設定, 額度橫列圖 } from './register'
+import { Codex顯示名稱, 左側段落們, 拆解agy模型, 挑選agy標籤, 改寫頂層設定, 解析agy紀錄, 解析agy額度, 解析Codex額度回應, 解析紀錄尾段, 讀取頂層設定, AGY圖示資料, GPT圖示資料, 單一圖示圖 } from './register'
 
 const 設定 = [
   'model = "gpt-6.2-sol"',
@@ -32,7 +32,7 @@ test('拒絕可能破壞 TOML 的值', async () => {
   expect(() => 改寫頂層設定(設定, 'model', 'x"\nevil = "1')).toThrow()
 })
 
-test('從紀錄尾段判斷工作中與額度', async () => {
+test('從紀錄尾段判斷工作中', async () => {
   const 尾段 = [
     'cut-off half line"}',
     '{"timestamp":"2026-12-07T08:00:00.000Z","type":"event_msg","payload":{"type":"task_started"}}',
@@ -52,10 +52,11 @@ test('從紀錄尾段判斷工作中與額度', async () => {
   expect(完成.最後時間).toBe(Date.parse('2026-12-07T08:01:00.000Z'))
 })
 
-test('agy 紀錄檔：有 Print mode 才是任務，看得出結束與已跑多久，跨午夜也對', async () => {
+test('agy 紀錄檔：Print mode 送出訊息才是任務，看得出結束與已跑多久，跨午夜也對', async () => {
   const 任務 = [
     'I1208 11:13:05.100000       1 server.go:3071] Starting language server process',
     'I1208 11:13:05.155758       1 printmode.go:209] Print mode: starting (promptLength=336)',
+    'I1208 11:13:06.700017       1 session.go:204] Print mode: conversation=4900985b, sending message',
     'II1208 11:13:40.000000      9 黏在一起的行',
     'I1208 11:14:40.231177       1 manager.go:1034] CLI store manager shutting down',
   ].join('\n')
@@ -65,6 +66,10 @@ test('agy 紀錄檔：有 Print mode 才是任務，看得出結束與已跑多�
 
   // agy usage 的紀錄沒有 Print mode，不算任務
   expect(解析agy紀錄('I1208 16:00:47.759299  32 server.go:3071] Starting\nI1208 16:00:50.884756  410 server.go:5292] Language server shutting down').是任務).toBe(false)
+
+  // agy -p "/model" 這類斜線指令有 Print mode: starting 但不送出訊息，也不算任務（mod 自己問預設模型時才不會顯示成工作中）
+  const 斜線指令 = 'I1209 12:30:19.761833  1 printmode.go:209] Print mode: starting (promptLength=6)\nI1209 12:30:22.420540  1 printmode.go:349] Print mode: running slash command /model'
+  expect(解析agy紀錄(斜線指令).是任務).toBe(false)
 
   const 跨午夜 = 'I1208 23:59:00.000000  1 printmode.go:209] Print mode: starting\nI1209 00:01:30.000000  9 server.go:1] x'
   expect(解析agy紀錄(跨午夜).經過毫秒).toBe(150000)
@@ -115,7 +120,7 @@ const Codex基本: CodexSnapshot = {
 }
 const agy基本: AgySnapshot = {
   isInstalled: true,
-  runningCount: 0,
+  isWorking: false,
   startedAt: null,
   lastWorkAt: null,
   quotas: [
@@ -135,57 +140,41 @@ const 五小時黃 = 'stroke="#EF9F27"'
 const 每週綠 = 'stroke="#5DCAA5"'
 
 test('HUD：GPT Plus 上半 5 小時黃、下半每週綠，從左側起點；AGY 只看 Gemini', async () => {
-  const Plus = 額度橫列圖(
-    {
-      ...Codex基本,
-      quotas: [
-        { usedPercent: 60, windowMinutes: 300, resetsAt: null },
-        { usedPercent: 33, windowMinutes: 10080, resetsAt: null },
-      ],
-    },
-    agy基本,
-  )
-  expect(Plus.說明).toBe('GPT 閒置，5 小時額度剩 40%，每週額度剩 67%，AGY 閒置，Gemini 5 小時額度剩 100%，Gemini 每週額度剩 80%')
-  // 兩個 28px 圖示加中間 8px
-  expect(Plus.寬).toBe(64)
-  expect(Plus.圖).toContain('width="28" height="28"')
+  const GPT = GPT圖示資料({
+    ...Codex基本,
+    quotas: [
+      { usedPercent: 60, windowMinutes: 300, resetsAt: null },
+      { usedPercent: 33, windowMinutes: 10080, resetsAt: null },
+    ],
+  })
+  expect(GPT.說明.join('，')).toBe('Codex 閒置，5 小時額度剩 40%，每週額度剩 67%')
+  expect(AGY圖示資料(agy基本).說明.join('，')).toBe('Antigravity 閒置，Gemini 5 小時額度剩 100%，Gemini 每週額度剩 80%')
+  const 圖 = 單一圖示圖(GPT, 28)
+  expect(圖).toContain('width="28" height="28"')
   // 上下半圈都從左側 (4,30) 起點；上半順時針（sweep 1）、下半逆時針（sweep 0）
-  expect(Plus.圖).toContain(`d="M4 30 A26 26 0 0 1 56 30" fill="none" ${五小時黃} stroke-width="6" pathLength="100" stroke-dasharray="40 100"`)
-  expect(Plus.圖).toContain(`d="M4 30 A26 26 0 0 0 56 30" fill="none" ${每週綠} stroke-width="6" pathLength="100" stroke-dasharray="67 100"`)
+  expect(圖).toContain(`d="M4 30 A26 26 0 0 1 56 30" fill="none" ${五小時黃} stroke-width="6" pathLength="100" stroke-dasharray="40 100"`)
+  expect(圖).toContain(`d="M4 30 A26 26 0 0 0 56 30" fill="none" ${每週綠} stroke-width="6" pathLength="100" stroke-dasharray="67 100"`)
   // 剩很少也不變色：沒有紅色
-  expect(Plus.圖.includes('#E24B4A')).toBe(false)
-  // 都閒置時沒有呼吸動畫，LOGO 是灰色
-  expect(Plus.圖.includes('<animate')).toBe(false)
-  expect(Plus.圖).toContain('stroke="#888780"')
+  expect(圖.includes('#E24B4A')).toBe(false)
+  // 閒置時沒有呼吸動畫，LOGO 是灰色
+  expect(圖.includes('<animate')).toBe(false)
+  expect(圖).toContain('stroke="#888780"')
 })
 
 test('HUD：GPT Pro 只有每週額度，整圈綠色、從 12 點逆時針；工作中 LOGO 呼吸', async () => {
-  const Pro = 額度橫列圖(
-    { ...Codex基本, isWorking: true, startedAt: 1000, quotas: [{ usedPercent: 28, windowMinutes: 10080, resetsAt: null }] },
-    { ...agy基本, runningCount: 1 },
-  )
+  const GPT = GPT圖示資料({ ...Codex基本, isWorking: true, startedAt: 1000, quotas: [{ usedPercent: 28, windowMinutes: 10080, resetsAt: null }] })
+  const AGY = AGY圖示資料({ ...agy基本, isWorking: true })
   // 說明不放經過時間，避免每秒改變圖示屬性讓 LOGO 閃爍
-  expect(Pro.說明).toBe('GPT 工作中，每週額度剩 72%，AGY 工作中，Gemini 5 小時額度剩 100%，Gemini 每週額度剩 80%')
-  expect(Pro.圖).toContain(`<circle cx="30" cy="30" r="26" fill="none" ${每週綠} stroke-width="6" pathLength="100" stroke-dasharray="72 100" transform="translate(60 0) scale(-1 1) rotate(-90 30 30)"/>`)
-  // 兩家都在工作：各有一個呼吸動畫，LOGO 變亮
-  expect((Pro.圖.match(/<animate attributeName="opacity"/g) ?? []).length).toBe(2)
-  expect(Pro.圖.includes('#888780')).toBe(false)
+  expect(GPT.說明.join('，')).toBe('Codex 工作中，每週額度剩 72%')
+  expect(AGY.說明.join('，')).toBe('Antigravity 工作中，Gemini 5 小時額度剩 100%，Gemini 每週額度剩 80%')
+  expect(單一圖示圖(GPT, 28)).toContain(`<circle cx="30" cy="30" r="26" fill="none" ${每週綠} stroke-width="6" pathLength="100" stroke-dasharray="72 100" transform="translate(60 0) scale(-1 1) rotate(-90 30 30)"/>`)
+  // 工作中：各有一個呼吸動畫，LOGO 變亮
+  for (const 圖 of [單一圖示圖(GPT, 28), 單一圖示圖(AGY, 28)]) {
+    expect((圖.match(/<animate attributeName="opacity"/g) ?? []).length).toBe(1)
+    expect(圖.includes('#888780')).toBe(false)
+  }
 })
 
-test('HUD：只畫有安裝的那幾家，都沒裝時寬度是 0', async () => {
-  const 只有agy = 額度橫列圖({ ...Codex基本, isInstalled: false }, agy基本)
-  expect(只有agy.寬).toBe(28)
-  expect(只有agy.說明).toBe('AGY 閒置，Gemini 5 小時額度剩 100%，Gemini 每週額度剩 80%')
-  // 只剩一個圖示
-  expect((只有agy.圖.match(/viewBox="0 0 60 60"/g) ?? []).length).toBe(1)
-
-  const 只有GPT = 額度橫列圖(Codex基本, { ...agy基本, isInstalled: false })
-  expect(只有GPT.寬).toBe(28)
-  expect(只有GPT.說明).toBe('GPT 閒置')
-
-  const 都沒裝 = 額度橫列圖({ ...Codex基本, isInstalled: false }, { ...agy基本, isInstalled: false })
-  expect(都沒裝).toEqual({ 圖: '', 寬: 0, 說明: '沒有偵測到 Codex 或 Agy' })
-})
 
 test('HUD 左側：兩家各自判斷，閒置顯示模型，工作中顯示經過時間', async () => {
   const agy有模型 = { ...agy基本, model: 'Gemini 4 Neon (XHigh)' }
@@ -198,13 +187,13 @@ test('HUD 左側：兩家各自判斷，閒置顯示模型，工作中顯示經�
 
   // 只有 agy 在工作：Codex 照樣顯示模型；快速模式開著時加上「· 快速」
   // 工作中帶開始時間，經過的分:秒交給 elapsed.tsx 在畫面那端每秒自己跳
-  expect(左側段落們({ ...Codex基本, isFast: true }, { ...agy有模型, runningCount: 1, startedAt: 5000 })).toEqual([
+  expect(左側段落們({ ...Codex基本, isFast: true }, { ...agy有模型, isWorking: true, startedAt: 5000 })).toEqual([
     { 種類: 'GPT', 主文字: 'GPT 6.2 Sol', 副文字: 'Max · 快速', 工作中: false },
     { 種類: 'AGY', 主文字: 'Agy 工作中', 副文字: '', 工作中: true, 開始時間: 5000 },
   ])
 
   // 兩家同時工作：兩段都是工作狀態
-  expect(左側段落們({ ...Codex基本, isWorking: true, startedAt: 3000 }, { ...agy有模型, runningCount: 1, startedAt: 4000 })).toEqual([
+  expect(左側段落們({ ...Codex基本, isWorking: true, startedAt: 3000 }, { ...agy有模型, isWorking: true, startedAt: 4000 })).toEqual([
     { 種類: 'GPT', 主文字: 'Codex 工作中', 副文字: '', 工作中: true, 開始時間: 3000 },
     { 種類: 'AGY', 主文字: 'Agy 工作中', 副文字: '', 工作中: true, 開始時間: 4000 },
   ])
@@ -221,10 +210,13 @@ test('HUD 左側：兩家各自判斷，閒置顯示模型，工作中顯示經�
 })
 
 test('HUD：還沒有額度紀錄時只畫底軌，不會出錯', async () => {
-  const 空 = 額度橫列圖(Codex基本, { ...agy基本, quotas: [] })
-  expect(空.說明).toBe('GPT 閒置，AGY 閒置')
+  const GPT = GPT圖示資料(Codex基本)
+  const AGY = AGY圖示資料({ ...agy基本, quotas: [] })
+  expect(GPT.說明).toEqual(['Codex 閒置'])
+  expect(AGY.說明).toEqual(['Antigravity 閒置'])
   // 沒有任何填色的弧線
-  expect(空.圖.includes('stroke-dasharray')).toBe(false)
+  expect(單一圖示圖(GPT, 28).includes('stroke-dasharray')).toBe(false)
+  expect(單一圖示圖(AGY, 28).includes('stroke-dasharray')).toBe(false)
 })
 
 test('agy 模型標籤：拆出推理深度；換模型時保留深度，沒有就用 High', async () => {
