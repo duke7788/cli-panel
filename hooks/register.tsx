@@ -268,12 +268,11 @@ export function 改寫頂層設定(設定文字: string, 鍵: string, 值: strin
 export type 紀錄摘要 = {
   開始時間: number | null
   結束時間: number | null
-  額度: { 視窗: QuotaWindow[]; 更新於: number } | null
   最後時間: number | null
 }
 
 export function 解析紀錄尾段(尾段: string): 紀錄摘要 {
-  const 摘要: 紀錄摘要 = { 開始時間: null, 結束時間: null, 額度: null, 最後時間: null }
+  const 摘要: 紀錄摘要 = { 開始時間: null, 結束時間: null, 最後時間: null }
 
   // 最後一筆的時間：Codex 寫檔時不會更新檔案修改時間（一直停在建檔時間），改用紀錄裡的時間判斷多久沒動靜
   const 時間位置 = 尾段.lastIndexOf('"timestamp":"')
@@ -288,8 +287,7 @@ export function 解析紀錄尾段(尾段: string): 紀錄摘要 {
   for (const 行 of 各行) {
     const 是開始 = 行.includes('"type":"task_started"')
     const 是結束 = 行.includes('"type":"task_complete"') || 行.includes('"type":"turn_aborted"')
-    const 有額度 = 行.includes('"used_percent"')
-    if (!是開始 && !是結束 && !有額度) continue
+    if (!是開始 && !是結束) continue
 
     // 尾段第一行可能被切斷，解析失敗就跳過
     let 資料
@@ -303,26 +301,56 @@ export function 解析紀錄尾段(尾段: string): 紀錄摘要 {
 
     if (是開始) 摘要.開始時間 = 時間
     if (是結束) 摘要.結束時間 = 時間
-
-    // primary 與 secondary 都收：Plus 是 5 小時＋每週，Pro 只有每週（secondary 為 null）
-    const 額度資料 = 資料.payload?.rate_limits
-    if (有額度 && 額度資料) {
-      const 視窗: QuotaWindow[] = []
-      for (const 項 of [額度資料.primary, 額度資料.secondary]) {
-        if (!項 || typeof 項.used_percent !== 'number') continue
-        視窗.push({
-          usedPercent: 項.used_percent,
-          windowMinutes: 項.window_minutes ?? null,
-          resetsAt: 項.resets_at ? 項.resets_at * 1000 : null,
-        })
-      }
-      // 短週期排前面：5 小時在前、每週在後
-      視窗.sort((a, b) => (a.windowMinutes ?? Infinity) - (b.windowMinutes ?? Infinity))
-      if (視窗.length) 摘要.額度 = { 視窗, 更新於: 時間 }
-    }
   }
 
   return 摘要
+}
+
+// ===== 直接向官方查 Codex 額度 =====
+
+// 對話紀錄裡的額度只在 Codex 呼叫後才寫、可能是舊的，一律改用 codex app-server 的 account/rateLimits/read 直接查
+// app-server 的輸入一關就結束、來不及回答，$.process.run 送完輸入又會馬上關，所以用 PowerShell 開著輸入等回應
+// shortcut: 只支援 Windows（靠 powershell.exe 與 cmd.exe），要支援 macOS／Linux 時改寫成 sh 版本
+const Codex額度查詢腳本 = [
+  "$env:Path = [Environment]::GetEnvironmentVariable('Path','User') + ';' + [Environment]::GetEnvironmentVariable('Path','Machine')",
+  '$p = New-Object System.Diagnostics.Process',
+  "$p.StartInfo.FileName = 'cmd.exe'",
+  "$p.StartInfo.Arguments = '/d /c codex app-server'",
+  '$p.StartInfo.UseShellExecute = $false',
+  '$p.StartInfo.RedirectStandardInput = $true',
+  '$p.StartInfo.RedirectStandardOutput = $true',
+  '$p.StartInfo.CreateNoWindow = $true',
+  '[void]$p.Start()',
+  `$p.StandardInput.WriteLine('{"id":1,"method":"initialize","params":{"clientInfo":{"name":"cli-panel","title":null,"version":"1"},"capabilities":null}}')`,
+  `$p.StandardInput.WriteLine('{"method":"initialized"}')`,
+  `$p.StandardInput.WriteLine('{"id":2,"method":"account/rateLimits/read","params":{"excludeResetCreditDetails":true}}')`,
+  '$p.StandardInput.Flush()',
+  // 讀到查詢的回應就關掉輸入，app-server 會自己結束
+  `while ($null -ne ($line = $p.StandardOutput.ReadLine())) { if ($line.StartsWith('{"id":2,')) { $line; break } }`,
+  '$p.StandardInput.Close()',
+  '',
+].join('\r\n')
+
+// 把 account/rateLimits/read 的回應換成額度視窗；primary 與 secondary 都收：Plus 是 5 小時＋每週，Pro 只有每週
+export function 解析Codex額度回應(輸出: string): QuotaWindow[] {
+  const 回應行 = 輸出.split(/\r?\n/).find(行 => 行.startsWith('{"id":2,'))
+  if (!回應行) throw new Error('codex app-server 沒有回傳額度')
+  const 回應 = JSON.parse(回應行)
+  if (回應.error) throw new Error(`Codex 額度查詢失敗：${回應.error.message ?? JSON.stringify(回應.error)}`)
+
+  const 額度資料 = 回應.result?.rateLimits
+  const 視窗: QuotaWindow[] = []
+  for (const 項 of [額度資料?.primary, 額度資料?.secondary]) {
+    if (!項 || typeof 項.usedPercent !== 'number') continue
+    視窗.push({
+      usedPercent: 項.usedPercent,
+      windowMinutes: 項.windowDurationMins ?? null,
+      resetsAt: 項.resetsAt ? 項.resetsAt * 1000 : null,
+    })
+  }
+  // 短週期排前面：5 小時在前、每週在後
+  視窗.sort((a, b) => (a.windowMinutes ?? Infinity) - (b.windowMinutes ?? Infinity))
+  return 視窗
 }
 
 // ===== 讀取 Codex 狀態 =====
@@ -364,8 +392,9 @@ function 套用重置<T extends { resetsAt: number | null }>(額度們: T[], 現
   return 結果
 }
 
-// 完整：連設定檔與模型清單一起讀（打開狀態列、按重新整理時）；平常每秒或每 3 秒只看紀錄檔判斷工作狀態與額度
-async function 輪詢($: EngineInterface, 完整: boolean): Promise<void> {
+// 完整：連設定檔與模型清單一起讀（打開狀態列、按重新整理時）；平常每秒或每 3 秒只看紀錄檔判斷工作狀態
+// 查額度：直接向官方查額度，預設跟著完整；開新對話時不查，免得每次開場多等 2 秒
+async function 輪詢($: EngineInterface, 完整: boolean, 查額度 = 完整): Promise<void> {
   // 側邊面板關掉 Codex 時什麼都不讀
   if (!(await read($, 啟用)).codex) return
   try {
@@ -410,7 +439,6 @@ async function 輪詢($: EngineInterface, 完整: boolean): Promise<void> {
 
     let 工作中 = false
     let 開始時間: number | null = null
-    let 額度: 紀錄摘要['額度'] = null
     let 最近活動: number | null = null
     const 尾段長度 = 262144
     const 這次看的檔案 = 候選檔案.slice(0, 5)
@@ -428,7 +456,6 @@ async function 輪詢($: EngineInterface, 完整: boolean): Promise<void> {
         摘要 = {
           開始時間: 新增.開始時間 ?? 上次.摘要.開始時間,
           結束時間: 新增.結束時間 ?? 上次.摘要.結束時間,
-          額度: 新增.額度 ?? 上次.摘要.額度,
           最後時間: 新增.最後時間 ?? 上次.摘要.最後時間,
         }
         紀錄快取.set(檔.路徑, { 大小: 檔.大小, 修改時間: 檔.修改時間, 摘要 })
@@ -444,8 +471,6 @@ async function 輪詢($: EngineInterface, 完整: boolean): Promise<void> {
         }
         紀錄快取.set(檔.路徑, { 大小: 檔.大小, 修改時間: 檔.修改時間, 摘要 })
       }
-      if (!額度 && 摘要.額度) 額度 = 摘要.額度
-
       const 最後活動 = 摘要.最後時間 ?? 檔.修改時間
       if (最近活動 === null || 最後活動 > 最近活動) 最近活動 = 最後活動
       // 30 分鐘沒有新紀錄就不算工作中，避免 Codex 異常中斷、沒寫結束標記時一直顯示工作中
@@ -465,6 +490,20 @@ async function 輪詢($: EngineInterface, 完整: boolean): Promise<void> {
       if (!這次看的檔案.some(檔 => 檔.路徑 === 路徑)) 紀錄快取.delete(路徑)
     }
 
+    // 額度：直接向官方查（約 2 秒）；查不到就沿用上次的，跳提示但不影響其他狀態
+    let 查到額度: QuotaWindow[] | null = null
+    if (查額度) {
+      try {
+        const 結果 = await $.process.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', '-'], {
+          stdin: Codex額度查詢腳本,
+          timeoutMs: 20000,
+        })
+        查到額度 = 解析Codex額度回應(結果.stdout)
+      } catch (錯誤) {
+        await $.ui.toast(`Codex 額度沒有更新：${錯誤 instanceof Error ? 錯誤.message : String(錯誤)}`)
+      }
+    }
+
     // 先算出新狀態，和目前的比對，內容變了才寫入
     const 舊 = await read($, 快照)
     const 新: CodexSnapshot = {
@@ -473,8 +512,8 @@ async function 輪詢($: EngineInterface, 完整: boolean): Promise<void> {
       startedAt: 工作中 ? 開始時間 : null,
       // 只取到分鐘，工作中紀錄一直寫入時才不會每秒變
       lastWorkAt: 最近活動 !== null ? Math.floor(最近活動 / 60000) * 60000 : 舊.lastWorkAt,
-      quotas: 套用重置(額度 ? 額度.視窗 : 舊.quotas, 現在, 視窗 => ({ ...視窗, usedPercent: 0, resetsAt: null })),
-      quotaUpdatedAt: 額度 ? 額度.更新於 : 舊.quotaUpdatedAt,
+      quotas: 套用重置(查到額度 ?? 舊.quotas, 現在, 視窗 => ({ ...視窗, usedPercent: 0, resetsAt: null })),
+      quotaUpdatedAt: 查到額度 ? 現在 : 舊.quotaUpdatedAt,
       model: 設定 ? 設定.模型 : 舊.model,
       effort: 設定 ? 設定.推理深度 : 舊.effort,
       isFast: 設定 ? 設定.快速模式 : 舊.isFast,
@@ -482,6 +521,8 @@ async function 輪詢($: EngineInterface, 完整: boolean): Promise<void> {
       error: null,
     }
     if (JSON.stringify(新) !== JSON.stringify(舊)) await update($, 快照, () => 新)
+    // 任務剛結束：重讀一次，額度才是這次任務用完後的數字
+    if (舊.isWorking && !工作中) void 輪詢($, true)
   } catch (錯誤) {
     const 訊息 = 錯誤 instanceof Error ? 錯誤.message : String(錯誤)
     if ((await read($, 快照)).error !== 訊息) await update($, 快照, 舊 => ({ ...舊, error: 訊息 }))
@@ -912,7 +953,7 @@ export const register: Register = on => {
 
     // 開場讀一次 Codex（只讀檔案）；agy 只檢查有沒有安裝，不啟動程式（每次約 1～2 秒），
     // 額度與模型等狀態列或側邊面板第一次打開時才讀；關掉的那一家兩者都跳過
-    await 輪詢($, true)
+    await 輪詢($, true, false)
     await 偵測agy安裝($)
     // agy 的工作狀態只讀紀錄檔、不啟動程式，開場也先看一次
     if ((await read($, agy快照)).isInstalled) await 檢查agy工作($)
@@ -1131,7 +1172,7 @@ export const register: Register = on => {
 
         {/* Plus 有 5 小時與每週兩條，Pro 只有每週一條；顏色和 HUD 圓環一致 */}
         {狀態.quotas.length === 0 ? (
-          <Text dimColor size="caption">還沒有額度紀錄，Codex 工作一次後才會出現</Text>
+          <Text dimColor size="caption">還沒有額度資料，按 ↻ 重新整理查詢</Text>
         ) : (
           狀態.quotas.map(視窗 => (
             <Box key={`quota-${視窗.windowMinutes ?? 'x'}`} flexDirection="column">

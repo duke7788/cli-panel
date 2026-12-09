@@ -16,6 +16,17 @@ const 紀錄 = [
   '{"timestamp":"2026-12-07T08:58:00.000Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":33.0,"window_minutes":10080,"resets_at":1796891397}}}}',
 ].join('\n')
 
+// powershell 查 codex app-server 額度時印出的回應行
+const Codex額度回應 = (已用: number, 分鐘 = 10080, 重置秒 = 1796891397) => ({
+  value: {
+    exitCode: 0,
+    stdout: `{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":${已用},"windowDurationMins":${分鐘},"resetsAt":${重置秒}},"secondary":null}}}\r\n`,
+    stderr: '',
+    isStdoutTruncated: false,
+    isStderrTruncated: false,
+  },
+})
+
 const agy額度輸出 = [
   'Gemini Models\tWeekly Limit Remaining\t80%\t2026-12-15T01:32:26Z',
   'Gemini Models\tFive Hour Limit Remaining\t100%\t2026-12-08T06:32:26Z',
@@ -72,6 +83,7 @@ test('面板畫出 Codex 與 agy 卡片、額度，選單會寫回設定檔', as
   const 時鐘 = mock.clock(on, { now: 現在 })
   const agy指令紀錄: string[][] = []
   on('process.run', (_, e) => {
+    if (e.argv[0] === 'powershell.exe') return Codex額度回應(33)
     agy指令紀錄.push([...e.argv])
     const 輸出 = e.argv[1] === 'models' ? agy模型輸出 : agy額度輸出
     return { value: { exitCode: 0, stdout: 輸出, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
@@ -329,6 +341,7 @@ test('agy 沒有設定檔：問 agy 實際模型，Orchestrator 選單照樣出�
   on('fs.exists', (_, e) => ({ value: e.path.endsWith('agy.exe') }))
   const 執行紀錄: string[][] = []
   on('process.run', (_, e) => {
+    if (e.argv[0] === 'powershell.exe') return Codex額度回應(33)
     執行紀錄.push([...e.argv])
     let 輸出 = agy額度輸出
     if (e.argv[1] === 'models') 輸出 = agy模型輸出
@@ -416,6 +429,7 @@ test('agy：讀紀錄檔判斷工作中，背景執行也看得到；agy usage �
   })
   const agy指令: string[] = []
   on('process.run', (_, e) => {
+    if (e.argv[0] === 'powershell.exe') return Codex額度回應(33)
     agy指令.push(e.argv[1] ?? '')
     const 輸出 = e.argv[1] === 'models' ? agy模型輸出 : agy額度輸出
     return { value: { exitCode: 0, stdout: 輸出, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
@@ -515,6 +529,7 @@ test('側邊面板關掉 Codex：不讀檔、HUD 不顯示；重新打開馬上�
     return { value: 紀錄 }
   })
   on('process.run', (_, e) => {
+    if (e.argv[0] === 'powershell.exe') return Codex額度回應(33)
     const 輸出 = e.argv[1] === 'models' ? agy模型輸出 : agy額度輸出
     return { value: { exitCode: 0, stdout: 輸出, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
@@ -580,6 +595,7 @@ test('Codex 長任務：開始標記被擠出尾段、修改時間停在建檔�
     return { value: e.offset === 0 ? 檔頭 : 尾段 }
   })
   on('process.run', (_, e) => {
+    if (e.argv[0] === 'powershell.exe') return Codex額度回應(40, 300, 重置秒)
     const 輸出 = e.argv[1] === 'models' ? agy模型輸出 : agy額度輸出
     return { value: { exitCode: 0, stdout: 輸出, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
@@ -613,4 +629,75 @@ test('Codex 長任務：開始標記被擠出尾段、修改時間停在建檔�
   expect(閒置文字).not.toContain('工作中')
   expect(閒置文字).toContain('GPT 6.2 Sol')
   expect(閒置文字).toContain('5 小時額度剩 100%')
+})
+
+test('Codex 額度直接向官方查，不用對話紀錄裡的額度；開新對話時不查，查不到沿用上次', async ($, on) => {
+  on('command.register', () => ({ value: { command: 'cli-panel' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('env.get', (_, e) => {
+    if (e.name === 'USERPROFILE') return { value: 'C:\\Users\\t' }
+    return { value: undefined }
+  })
+  const 時鐘 = mock.clock(on, { now: 現在 })
+  on('fs.exists', () => ({ value: true }))
+  const 路徑 = (原始: string) => 原始.replace(/\\/g, '/')
+  // 對話紀錄裡的額度是舊的 34%，官方實際已用 37%
+  const 舊紀錄 = '{"timestamp":"2026-12-06T01:35:00.000Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":34.0,"window_minutes":10080,"resets_at":1796891397}}}}'
+  on('fs.list', (_, e) => {
+    if (路徑(e.path) === `${家}/sessions`) return { value: [{ name: '2026', kind: 'dir', size: 0, mtimeMs: 0 }] as FsEntry[] }
+    if (路徑(e.path) === `${家}/sessions/2026`) return { value: [{ name: '12', kind: 'dir', size: 0, mtimeMs: 0 }] as FsEntry[] }
+    if (路徑(e.path) === `${家}/sessions/2026/12`) return { value: [{ name: '07', kind: 'dir', size: 0, mtimeMs: 0 }] as FsEntry[] }
+    return { value: [{ name: 'rollout-old.jsonl', kind: 'file', size: 舊紀錄.length, mtimeMs: 現在 - 1000 }] as FsEntry[] }
+  })
+  on('fs.read', (_, e) => {
+    if (e.path.endsWith('config.toml')) return { value: 設定 }
+    if (e.path.endsWith('models_cache.json')) return { value: 模型快取 }
+    return { value: 舊紀錄 }
+  })
+  const 查詢腳本: string[] = []
+  let 查詢失敗 = false
+  on('process.run', (_, e) => {
+    // 只記查 Codex 額度的 powershell；agy 的指令一律失敗
+    if (e.argv[0] !== 'powershell.exe') return { value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    查詢腳本.push(e.init?.stdin ?? '')
+    if (查詢失敗) return { value: { exitCode: 1, stdout: '', stderr: 'boom', isStdoutTruncated: false, isStderrTruncated: false } }
+    return Codex額度回應(37)
+  })
+  const 提示: string[] = []
+  on('ui.toast', (_, e) => {
+    提示.push(String((e as { text?: string }).text ?? JSON.stringify(e)))
+    return { value: undefined }
+  })
+  const 橫列屬性 = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 6, bodyColumns: 80, scroll: { offset: 0, bodyRows: 6 }, view: {} }
+  const 看HUD文字 = async () => {
+    const 橫列 = await $.ui.mount({ plugin: 'cli-panel', component: 'AbovePrompt', surface: 'desktop', props: 橫列屬性 })
+    const 文字 = JSON.stringify(await 橫列.findAll({ type: 'Svg' }))
+    await 橫列.unmount()
+    return 文字
+  }
+
+  // 開新對話只讀檔，不查額度
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  expect(查詢腳本).toHaveLength(0)
+
+  // 打開狀態列：查一次，顯示官方的 63%，不是紀錄裡的 66%
+  await $.command.run({ command: 'cli-panel', args: '' } as never)
+  await 時鐘.settle()
+  expect(查詢腳本).toHaveLength(1)
+  expect(查詢腳本[0]).toContain('account/rateLimits/read')
+  expect(await 看HUD文字()).toContain('每週額度剩 63%')
+
+  // 平常每 3 秒的檢查不查額度
+  await 時鐘.advance(6000)
+  expect(查詢腳本).toHaveLength(1)
+
+  // 按重新整理但查不到：跳提示，額度沿用上次的
+  查詢失敗 = true
+  const ui = await $.ui.mount({ ...面板, surface: 'desktop' })
+  await ui.press({ key: 'pane-refresh' })
+  await 時鐘.settle()
+  await ui.unmount()
+  expect(查詢腳本).toHaveLength(2)
+  expect(提示.some(項 => 項.startsWith('Codex 額度沒有更新'))).toBe(true)
+  expect(await 看HUD文字()).toContain('每週額度剩 63%')
 })

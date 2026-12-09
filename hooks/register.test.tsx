@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import type { AgySnapshot, CodexSnapshot } from '../types'
 import { 經過時間文字 } from './elapsed'
-import { Codex顯示名稱, 左側段落們, 拆解agy模型, 挑選agy標籤, 改寫頂層設定, 解析agy紀錄, 解析agy額度, 解析紀錄尾段, 讀取頂層設定, 額度橫列圖 } from './register'
+import { Codex顯示名稱, 左側段落們, 拆解agy模型, 挑選agy標籤, 改寫頂層設定, 解析agy紀錄, 解析agy額度, 解析Codex額度回應, 解析紀錄尾段, 讀取頂層設定, 額度橫列圖 } from './register'
 
 const 設定 = [
   'model = "gpt-6.2-sol"',
@@ -41,7 +41,6 @@ test('從紀錄尾段判斷工作中與額度', async () => {
   const 工作 = 解析紀錄尾段(尾段)
   expect(工作.開始時間).toBe(Date.parse('2026-12-07T08:00:00.000Z'))
   expect(工作.結束時間).toBe(null)
-  expect(工作.額度?.視窗).toEqual([{ usedPercent: 33, windowMinutes: 10080, resetsAt: 1796891397000 }])
 
   const 完成 = 解析紀錄尾段(
     尾段 + '\n{"timestamp":"2026-12-07T08:01:00.000Z","type":"event_msg","payload":{"type":"task_complete"}}',
@@ -71,13 +70,21 @@ test('agy 紀錄檔：有 Print mode 才是任務，看得出結束與已跑多�
   expect(解析agy紀錄(跨午夜).經過毫秒).toBe(150000)
 })
 
-test('Plus 方案：5 小時與每週額度都讀出來，短週期排前面', async () => {
-  // 不依賴 primary／secondary 哪個是哪個，故意把每週放在 primary
-  const 尾段 =
-    '{"timestamp":"2026-12-07T08:00:05.000Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":12.0,"window_minutes":10080,"resets_at":1796891397},"secondary":{"used_percent":41.6,"window_minutes":300,"resets_at":1796600000}}}}'
-  const 視窗 = 解析紀錄尾段(尾段).額度?.視窗 ?? []
-  expect(視窗.map(項 => 項.windowMinutes)).toEqual([300, 10080])
-  expect(視窗[0]?.usedPercent).toBe(41.6)
+test('Codex 額度查詢回應：Plus 的 5 小時與每週都讀出來，短週期排前面；錯誤回應要報錯', async () => {
+  // 不依賴 primary／secondary 哪個是哪個，故意把每週放在 primary；前面混著其他通知行
+  const 輸出 = [
+    '{"id":1,"result":{}}',
+    '{"method":"remoteControl/status/changed","params":{}}',
+    '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":12,"windowDurationMins":10080,"resetsAt":1796891397},"secondary":{"usedPercent":41.6,"windowDurationMins":300,"resetsAt":1796600000}}}}',
+  ].join('\r\n')
+  const 視窗 = 解析Codex額度回應(輸出)
+  expect(視窗).toEqual([
+    { usedPercent: 41.6, windowMinutes: 300, resetsAt: 1796600000000 },
+    { usedPercent: 12, windowMinutes: 10080, resetsAt: 1796891397000 },
+  ])
+
+  expect(() => 解析Codex額度回應('{"id":2,"error":{"message":"not logged in"}}')).toThrow('not logged in')
+  expect(() => 解析Codex額度回應('')).toThrow('沒有回傳額度')
 })
 
 test('解析 agy usage：中文標籤、1970 的重置時間當成尚未使用、略過看不懂的列', async () => {
