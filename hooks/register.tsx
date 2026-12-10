@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
 
-import type { AgyQuota, AgySnapshot, CodexSnapshot, EnabledTools, ModelOption, QuotaWindow } from '../types'
+import type { AgyQuota, AgySnapshot, CodexSnapshot, EnabledTools, LiveStatus, ModelOption, QuotaWindow, RecentTask, TaskRecord } from '../types'
 
 const 面板 = 'cli-panel'
 const 面板標題 = 'CLI 狀態'
@@ -20,12 +20,20 @@ const 初始快照: CodexSnapshot = {
   effort: '',
   isFast: false,
   models: [],
+  recentTasks: [],
   error: null,
 }
 // 欄位變動時換 shape 標籤，舊版存下的值會被當成初始值
 const 快照 = atom({ plugin: 'cli-panel', key: 'snapshot' } as const, 初始快照, {
-  shape: 'snapshot-5',
+  shape: 'snapshot-6',
 })
+
+// 工作中的簡要實況：Codex 最新進度說明、agy 已回應次數；另放一份，HUD 不讀它，有新進度時 HUD 才不會重畫
+const 實況 = atom({ plugin: 'cli-panel', key: 'liveStatus' } as const, { codexMessage: '', agyReplies: 0 } as LiveStatus)
+
+// 點近期任務開啟的任務紀錄面板與它顯示的內容
+const 紀錄面板 = 'cli-panel-task'
+const 任務紀錄 = atom({ plugin: 'cli-panel', key: 'taskRecord' } as const, null as TaskRecord | null)
 
 // 正在全部重讀時，側邊面板最上方顯示「更新中…」
 const 更新中 = atom({ plugin: 'cli-panel', key: 'isRefreshing' } as const, false)
@@ -49,10 +57,11 @@ const 初始agy快照: AgySnapshot = {
   planner: '',
   executor: '',
   defaultModel: '',
+  recentTasks: [],
   error: null,
 }
 // 欄位變動時換 shape 標籤，舊版存下的值會被當成初始值
-const agy快照 = atom({ plugin: 'cli-panel', key: 'agySnapshot' } as const, 初始agy快照, { shape: 'agy-7' })
+const agy快照 = atom({ plugin: 'cli-panel', key: 'agySnapshot' } as const, 初始agy快照, { shape: 'agy-8' })
 // ===== 輸入框上方橫列的 HUD：GPT 與 AGY 兩個 LOGO，外圈顯示額度 =====
 
 // 橫列、面板、文字版一律顯示剩餘額度
@@ -162,6 +171,14 @@ const 淺色主題配色 =
   '[stroke="#5DCAA5"]{stroke:#1D9E75}' +
   '}</style>'
 
+// 近期任務裡工作中那一筆前面的讀取圖示：底圈加上四分之一圈的綠色弧線，每秒順時針轉一圈
+const 轉圈大小 = 12
+const 轉圈圖示 =
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="${轉圈大小}" height="${轉圈大小}">${淺色主題配色}` +
+  `<circle cx="8" cy="8" r="6" fill="none" stroke="${底軌色}" stroke-width="2.5"/>` +
+  `<path d="M8 2 A6 6 0 0 1 14 8" fill="none" stroke="${每週色}" stroke-width="2.5" stroke-linecap="round">` +
+  '<animateTransform attributeName="transform" type="rotate" from="0 8 8" to="360 8 8" dur="1s" repeatCount="indefinite"/></path></svg>'
+
 // 面板卡片標題旁、HUD 每一段前面的單一圖示
 export function 單一圖示圖(資料: 圖示資料, 大小: number): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${大小} ${大小}" width="${大小}" height="${大小}">${淺色主題配色}${額度圖示(大小, 資料)}</svg>`
@@ -249,10 +266,12 @@ export type 紀錄摘要 = {
   開始時間: number | null
   結束時間: number | null
   最後時間: number | null
+  // Codex 最新一則寫給使用者的進度說明（AgentMessage）的第一行，側邊面板工作中時顯示
+  最新說明: string | null
 }
 
 export function 解析紀錄尾段(尾段: string): 紀錄摘要 {
-  const 摘要: 紀錄摘要 = { 開始時間: null, 結束時間: null, 最後時間: null }
+  const 摘要: 紀錄摘要 = { 開始時間: null, 結束時間: null, 最後時間: null, 最新說明: null }
 
   // 最後一筆的時間：Codex 寫檔時不會更新檔案修改時間（一直停在建檔時間），改用紀錄裡的時間判斷多久沒動靜
   const 時間位置 = 尾段.lastIndexOf('"timestamp":"')
@@ -265,6 +284,18 @@ export function 解析紀錄尾段(尾段: string): 紀錄摘要 {
   const 各行 = 尾段.split('\n')
 
   for (const 行 of 各行) {
+    // 進度說明：item_completed 裡的 AgentMessage；只看行首，修改檔案的那種行很長
+    const 行首 = 行.slice(0, 400)
+    if (行首.includes('"type":"item_completed"') && 行首.includes('"type":"AgentMessage"')) {
+      try {
+        const 文字 = JSON.parse(行).payload?.item?.content?.[0]?.text
+        if (typeof 文字 === 'string' && 第一行(文字)) 摘要.最新說明 = 第一行(文字)
+      } catch {
+        // 被切斷的行跳過
+      }
+      continue
+    }
+
     const 是開始 = 行.includes('"type":"task_started"')
     const 是結束 = 行.includes('"type":"task_complete"') || 行.includes('"type":"turn_aborted"')
     if (!是開始 && !是結束) continue
@@ -284,6 +315,94 @@ export function 解析紀錄尾段(尾段: string): 紀錄摘要 {
   }
 
   return 摘要
+}
+
+// 交辦內容只留第一行，去掉 Markdown 標題的 #；例：「# 任務：實作快取」→「任務：實作快取」
+function 第一行(文字: string): string {
+  for (const 行 of 文字.split('\n')) {
+    const 內容 = 行.replace(/^#+\s*/, '').trim()
+    if (內容) return 內容
+  }
+  return ''
+}
+
+// 近期任務只顯示交辦內容的第一行
+export function 找出交辦內容(檔頭: string): string {
+  return 第一行(找出交辦全文(檔頭))
+}
+
+// 從紀錄檔檔頭找使用者交辦的內容：第一個 role 為 user 的訊息，跳過 Codex 自己塞的 AGENTS.md 與 <環境說明>
+// 交辦內容通常在檔頭 200KB 左右（前面是系統提示與工具說明），整行解析失敗（被切斷）就當作找不到
+function 找出交辦全文(檔頭: string): string {
+  for (const 行 of 檔頭.split('\n')) {
+    const 開頭 = 行.slice(0, 400)
+    if (!開頭.includes('"type":"response_item"') || !開頭.includes('"role":"user"')) continue
+    let 資料
+    try {
+      資料 = JSON.parse(行)
+    } catch {
+      continue
+    }
+    const 文字 = 資料.payload?.content?.[0]?.text
+    if (typeof 文字 !== 'string' || 文字.startsWith('<') || 文字.startsWith('# AGENTS.md')) continue
+    return 文字.trim()
+  }
+  return ''
+}
+
+// 任務紀錄面板：從整個紀錄檔整理出交辦內容、每則進度說明、改過的檔案與執行過幾個指令
+// 只看 item_completed（完成的項目）；判斷種類只看行首，修改檔案那種行帶整段差異、很長
+export function 解析任務紀錄(全文: string): { 交辦內容: string; 進度: { at: number; text: string }[]; 修改檔案: string[]; 指令數: number } {
+  // 交辦內容太長時截斷，面板才不會拉得太長
+  let 交辦內容 = 找出交辦全文(全文)
+  if (交辦內容.length > 4000) 交辦內容 = 交辦內容.slice(0, 4000) + '\n…（以下省略）'
+
+  const 進度: { at: number; text: string }[] = []
+  const 修改檔案: string[] = []
+  let 指令數 = 0
+  for (const 行 of 全文.split('\n')) {
+    const 行首 = 行.slice(0, 400)
+    if (!行首.includes('"type":"item_completed"')) continue
+
+    if (行首.includes('"type":"CommandExecution"')) {
+      指令數++
+      continue
+    }
+    const 是說明 = 行首.includes('"type":"AgentMessage"')
+    const 是改檔 = 行首.includes('"type":"FileChange"')
+    if (!是說明 && !是改檔) continue
+
+    // 分段讀檔時切斷的行解析失敗，跳過
+    let 資料
+    try {
+      資料 = JSON.parse(行)
+    } catch {
+      continue
+    }
+    const 項目 = 資料.payload?.item
+
+    if (是說明) {
+      const 文字 = 項目?.content?.[0]?.text
+      const 時間 = Date.parse(資料.timestamp)
+      if (typeof 文字 === 'string' && 文字.trim() && !Number.isNaN(時間)) {
+        進度.push({ at: 時間, text: 文字.trim().slice(0, 1500) })
+      }
+    } else {
+      for (const 路徑 of Object.keys(項目?.changes ?? {})) {
+        if (!修改檔案.includes(路徑)) 修改檔案.push(路徑)
+      }
+    }
+  }
+
+  // 說明太多時只留最後 40 則
+  return { 交辦內容, 進度: 進度.slice(-40), 修改檔案, 指令數 }
+}
+
+// 紀錄檔名裡的本機建檔時間：rollout-2026-12-10T11-50-51-….jsonl
+function 檔名時間(路徑: string): number | null {
+  const 符合 = 路徑.match(/rollout-(\d{4})-(\d\d)-(\d\d)T(\d\d)-(\d\d)-(\d\d)/)
+  if (!符合) return null
+  return new Date(Number(符合[1]), Number(符合[2]) - 1, Number(符合[3]), Number(符合[4]), Number(符合[5]), Number(符合[6])).getTime()
 }
 
 // ===== 直接向官方查 Codex 額度 =====
@@ -362,6 +481,10 @@ async function 讀取模型清單($: EngineInterface, 資料夾: string): Promis
 
 // 每個紀錄檔上次讀到的大小、修改時間與解析結果；重新載入 mod 時清空，最多重讀一次
 const 紀錄快取 = new Map<string, { 大小: number; 修改時間: number; 摘要: 紀錄摘要 }>()
+// 每個紀錄檔是不是 Codex 子代理的；重新載入 mod 時清空
+const 子代理快取 = new Map<string, boolean>()
+// 近期任務的交辦內容：每個紀錄檔只讀一次檔頭
+const 交辦內容快取 = new Map<string, string>()
 
 // 重置時間已過的額度當成已恢復：兩家都要下次查額度才知道新數字，先在畫面上顯示恢復
 function 套用重置<T extends { resetsAt: number | null }>(額度們: T[], 現在: number, 恢復: (額度: T) => T): T[] {
@@ -430,13 +553,33 @@ async function 輪詢($: EngineInterface, 完整: boolean, 查額度 = 完整): 
     }
     候選檔案.sort((a, b) => b.修改時間 - a.修改時間)
 
+    // Codex 的子代理（thread_spawn、guardian 審核）各有自己的紀錄檔，第一行寫著 "source":{"subagent"
+    // 子代理在跑時主任務一定也在跑，只看主任務：否則經過時間會在主任務與子代理的開始時間之間來回跳，
+    // 子代理檔一多也會把主任務擠出最新 20 個之外。是不是子代理建檔後不會變，每個檔案只讀一次檔頭
+    const 主任務檔案: typeof 候選檔案 = []
+    for (const 檔 of 候選檔案) {
+      let 是子代理 = 子代理快取.get(檔.路徑)
+      if (是子代理 === undefined) {
+        const 第一行 = (await $.fs.read(檔.路徑, { offset: 0, length: 4096 })).split('\n')[0] ?? ''
+        是子代理 = 第一行.includes('"source":{"subagent"')
+        子代理快取.set(檔.路徑, 是子代理)
+      }
+      if (!是子代理) 主任務檔案.push(檔)
+    }
+    for (const 路徑 of 子代理快取.keys()) {
+      if (!候選檔案.some(檔 => 檔.路徑 === 路徑)) 子代理快取.delete(路徑)
+    }
+
     let 工作中 = false
     let 開始時間: number | null = null
+    // 和經過時間同一個任務的最新進度說明
+    let 最新說明 = ''
     let 最近活動: number | null = null
+    const 近期任務: RecentTask[] = []
     const 尾段長度 = 262144
     // 看最新的 20 個：工作中的紀錄檔修改時間停在建檔時間，只看 5 個時，長任務會被後來開的新對話擠出去
     // 大小沒變的檔案沿用上次結果不重讀，多看幾個幾乎不多花時間
-    const 這次看的檔案 = 候選檔案.slice(0, 20)
+    const 這次看的檔案 = 主任務檔案.slice(0, 20)
     for (const 檔 of 這次看的檔案) {
       // 大小沒變就沿用上次的解析結果，不重讀檔案；Codex 寫檔時大小會變，修改時間不會
       let 摘要: 紀錄摘要
@@ -452,6 +595,7 @@ async function 輪詢($: EngineInterface, 完整: boolean, 查額度 = 完整): 
           開始時間: 新增.開始時間 ?? 上次.摘要.開始時間,
           結束時間: 新增.結束時間 ?? 上次.摘要.結束時間,
           最後時間: 新增.最後時間 ?? 上次.摘要.最後時間,
+          最新說明: 新增.最新說明 ?? 上次.摘要.最新說明,
         }
         紀錄快取.set(檔.路徑, { 大小: 檔.大小, 修改時間: 檔.修改時間, 摘要 })
       } else {
@@ -471,20 +615,50 @@ async function 輪詢($: EngineInterface, 完整: boolean, 查額度 = 完整): 
       const 有任務 = 摘要.開始時間 !== null || 摘要.結束時間 !== null
       if (有任務 && (最近活動 === null || 最後活動 > 最近活動)) 最近活動 = 最後活動
       // 30 分鐘沒有新紀錄就不算工作中，避免 Codex 異常中斷、沒寫結束標記時一直顯示工作中
-      if (現在 - 最後活動 > 30 * 60 * 1000) continue
+      const 太久沒動靜 = 現在 - 最後活動 > 30 * 60 * 1000
 
       // 有開始、沒有更晚的結束 → 還在工作（長時間思考時紀錄可能好幾分鐘不動）；只開著 Codex 還沒下指令時沒有開始標記，不算工作
       const 進行中 =
         摘要.開始時間 !== null && (摘要.結束時間 === null || 摘要.開始時間 > 摘要.結束時間)
+
+      // 側邊面板的近期任務：下過指令的最新 5 個，交辦內容每個檔案只讀一次檔頭
+      // shortcut: 一個紀錄檔算一筆、用時從建檔算到最後一次結束，互動式多輪對話的用時會包含中間閒置
+      if (有任務 && 近期任務.length < 5) {
+        let 交辦內容 = 交辦內容快取.get(檔.路徑)
+        if (交辦內容 === undefined) {
+          交辦內容 = 找出交辦內容(await $.fs.read(檔.路徑, { offset: 0, length: 393216 }))
+          // 剛開始的前幾秒交辦內容還沒寫進檔案：工作中又沒找到就先不記，下次檢查再讀
+          if (交辦內容 || !進行中) 交辦內容快取.set(檔.路徑, 交辦內容)
+        }
+        const 建檔時間 = 檔名時間(檔.路徑) ?? 檔.修改時間
+        let 任務狀態: RecentTask['status'] = 'stopped'
+        if (進行中 && !太久沒動靜) 任務狀態 = 'working'
+        else if (!進行中 && 摘要.結束時間 !== null) 任務狀態 = 'done'
+        近期任務.push({
+          id: 檔.路徑,
+          title: 交辦內容,
+          startedAt: 建檔時間,
+          durationMs: 任務狀態 === 'done' && 摘要.結束時間 !== null ? Math.max(0, 摘要.結束時間 - 建檔時間) : null,
+          status: 任務狀態,
+        })
+      }
+
+      if (太久沒動靜) continue
       if (進行中) {
         工作中 = true
-        if (摘要.開始時間 !== null && (開始時間 === null || 摘要.開始時間 > 開始時間)) 開始時間 = 摘要.開始時間
+        if (摘要.開始時間 !== null && (開始時間 === null || 摘要.開始時間 > 開始時間)) {
+          開始時間 = 摘要.開始時間
+          最新說明 = 摘要.最新說明 ?? ''
+        }
       }
     }
 
     // 快取只留這次看得到的檔案，舊檔案的結果丟掉，避免越積越多
     for (const 路徑 of 紀錄快取.keys()) {
       if (!這次看的檔案.some(檔 => 檔.路徑 === 路徑)) 紀錄快取.delete(路徑)
+    }
+    for (const 路徑 of 交辦內容快取.keys()) {
+      if (!近期任務.some(任務 => 任務.id === 路徑)) 交辦內容快取.delete(路徑)
     }
 
     // 額度：直接向官方查（約 2 秒）；查不到就沿用上次的，跳提示但不影響其他狀態
@@ -515,10 +689,12 @@ async function 輪詢($: EngineInterface, 完整: boolean, 查額度 = 完整): 
       effort: 設定 ? 設定.推理深度 : 舊.effort,
       isFast: 設定 ? 設定.快速模式 : 舊.isFast,
       models: 模型清單 ?? 舊.models,
+      recentTasks: 近期任務,
       // 錯誤只在完整重讀時更新；平常只看紀錄檔的檢查不清掉它，訊息才看得到
       error: 完整 ? 讀取錯誤 : 舊.error,
     }
     if (JSON.stringify(新) !== JSON.stringify(舊)) await update($, 快照, () => 新)
+    if ((await read($, 實況)).codexMessage !== 最新說明) await update($, 實況, 舊實況 => ({ ...舊實況, codexMessage: 最新說明 }))
     // 任務剛結束：重讀一次，額度才是這次任務用完後的數字
     if (舊.isWorking && !工作中) void 輪詢($, true)
   } catch (錯誤) {
@@ -748,7 +924,9 @@ async function 寫入agy設定($: EngineInterface, 鍵: 'model' | 'planner' | 'e
 // （agy usage 沒有 Print mode；agy -p "/model" 這類斜線指令不送出訊息，都不算），
 // 結束時會寫「Language server shutting down」。背景執行、終端機或其他對話裡跑的 agy -p 都看得到
 
-export type agy紀錄摘要 = { 是任務: boolean; 已結束: boolean; 經過毫秒: number }
+// 對話編號：「Print mode: conversation=<編號>, sending message」那一行的編號，用來對 agy conversations list 的標題
+// 回應次數：送出訊息後呼叫模型（generateContent）的次數，工作中顯示「已回應 N 次」當作大概進度
+export type agy紀錄摘要 = { 是任務: boolean; 已結束: boolean; 經過毫秒: number; 對話編號: string; 回應次數: number }
 
 // 每行開頭是「I1208 11:13:05.155758」這種本機時間；只用時分秒與毫秒算任務已跑多久，不受時區影響
 function 行內時刻(行: string): number | null {
@@ -763,19 +941,69 @@ export function 解析agy紀錄(內容: string): agy紀錄摘要 {
   let 開始時刻: number | null = null
   let 最後時刻: number | null = null
   let 已結束 = false
+  let 對話編號 = ''
+  let 回應次數 = 0
   for (const 行 of 內容.split('\n')) {
+    if (是任務 && (行.includes('v1internal:streamGenerateContent') || 行.includes('v1internal:generateContent'))) 回應次數++
     const 時刻 = 行內時刻(行)
     if (時刻 !== null) 最後時刻 = 時刻
     // 多執行緒同時寫入時行可能黏在一起，取不到時刻就用前一行的
     if (開始時刻 === null && 行.includes('Print mode: starting')) 開始時刻 = 時刻 ?? 最後時刻
-    if (開始時刻 !== null && 行.includes('sending message')) 是任務 = true
+    if (開始時刻 !== null && 行.includes('sending message')) {
+      是任務 = true
+      對話編號 = 行.match(/Print mode: conversation=([0-9a-f-]+)/)?.[1] ?? 對話編號
+    }
     if (行.includes('Language server shutting down')) 已結束 = true
   }
 
   let 經過毫秒 = 開始時刻 !== null && 最後時刻 !== null ? 最後時刻 - 開始時刻 : 0
   // 跨過午夜
   if (經過毫秒 < 0) 經過毫秒 += 24 * 60 * 60 * 1000
-  return { 是任務, 已結束, 經過毫秒 }
+  return { 是任務, 已結束, 經過毫秒, 對話編號, 回應次數 }
+}
+
+// agy conversations list 每列：編號、大小、修改時間、狀態、標題；沒有標題的寫 (untitled)
+// 例：11111111-2222-4333-8444-555555555555  2.8 MB    2026-12-08 16:45  idle    請整理這個資料夾的報表…
+// 標題太長時 agy 會依位元組截斷，可能留下半個中文字，去掉後補「…」
+export function 解析agy對話標題(輸出: string): Map<string, string> {
+  const 標題們 = new Map<string, string>()
+  for (const 行 of 輸出.split(/\r?\n/)) {
+    const 符合 = 行.match(/^([0-9a-f-]{36})\s+\S+ \S+\s+\d{4}-\d\d-\d\d \d\d:\d\d\s+\S+\s+(.*)$/)
+    if (!符合) continue
+    let 標題 = (符合[2] ?? '').trim()
+    if (標題 === '(untitled)') 標題 = ''
+    if (標題.includes('\uFFFD')) 標題 = 標題.replace(/\uFFFD+$/, '').replace(/\uFFFD/g, '') + '…'
+    標題們.set(符合[1] ?? '', 標題)
+  }
+  return 標題們
+}
+
+// agy 對話編號 → 標題；重新載入 mod 時清空，畫面先沿用狀態裡上次的標題
+const agy標題 = new Map<string, string>()
+// 上次為了補工作中任務的標題去讀清單的時間
+let 上次補讀標題 = 0
+
+// 只在打開狀態列、按重新整理與 agy 任務開始或結束時跑（約 0.3 秒）
+async function 讀取agy標題($: EngineInterface): Promise<void> {
+  if (!(await read($, 啟用)).agy) return
+  try {
+    const 執行檔 = await 取得agy執行檔($)
+    if (!(await $.fs.exists(執行檔))) return
+    const 結果 = await $.process.run([執行檔, 'conversations', 'list'], { timeoutMs: 30000 })
+    if (結果.exitCode !== 0) return
+    for (const [編號, 標題] of 解析agy對話標題(結果.stdout)) agy標題.set(編號, 標題)
+    // 用新的標題重算近期任務
+    await 檢查agy工作($)
+  } catch {
+    // 標題拿不到只影響近期任務的說明文字，不提示
+  }
+}
+
+// 紀錄檔名裡的本機時間：cli-20261208_164410.log
+function agy檔名時間(檔名: string): number | null {
+  const 符合 = 檔名.match(/^cli-(\d{4})(\d\d)(\d\d)_(\d\d)(\d\d)(\d\d)/)
+  if (!符合) return null
+  return new Date(Number(符合[1]), Number(符合[2]) - 1, Number(符合[3]), Number(符合[4]), Number(符合[5]), Number(符合[6])).getTime()
 }
 
 // 每個紀錄檔上次讀到的大小、修改時間與解析結果；大小與修改時間都沒變就不重讀
@@ -791,12 +1019,23 @@ async function 檢查agy工作($: EngineInterface): Promise<void> {
 
     let 工作中 = false
     let 最新開始: number | null = null
+    // 和經過時間同一個任務的模型回應次數
+    let 回應次數 = 0
     let 最近任務: number | null = null
     const 這次看的檔案: string[] = []
-    for (const 項 of await $.fs.list(資料夾)) {
-      if (項.kind !== 'file' || !項.name.startsWith('cli-') || !項.name.endsWith('.log')) continue
-      // 30 分鐘沒寫入的不看：已經結束，或 agy 異常中斷沒寫結束訊息
-      if (現在 - 項.mtimeMs > 30 * 60 * 1000) continue
+    const 舊 = await read($, agy快照)
+    const 近期任務: RecentTask[] = []
+    let 往回看了 = 0
+
+    // 檔名就是時間，由新到舊看
+    const 紀錄檔們 = (await $.fs.list(資料夾)).filter(項 => 項.kind === 'file' && 項.name.startsWith('cli-') && 項.name.endsWith('.log'))
+    紀錄檔們.sort((a, b) => (a.name < b.name ? 1 : -1))
+    for (const 項 of 紀錄檔們) {
+      // 30 分鐘沒寫入的不算工作中：已經結束，或 agy 異常中斷沒寫結束訊息
+      const 最近寫入 = 現在 - 項.mtimeMs <= 30 * 60 * 1000
+      // 較舊的紀錄檔只為了湊近期任務：湊滿 5 筆、或往回看了 50 個就停（agy usage、agy models 也會留紀錄檔）
+      if (!最近寫入 && (近期任務.length >= 5 || 往回看了 >= 50)) continue
+      if (!最近寫入) 往回看了++
 
       const 路徑 = `${資料夾}/${項.name}`
       這次看的檔案.push(路徑)
@@ -810,13 +1049,32 @@ async function 檢查agy工作($: EngineInterface): Promise<void> {
       }
       if (!摘要.是任務) continue
 
+      // 側邊面板的近期任務：開始時間用檔名的時間，不用修改時間往回推，工作中狀態才不會每秒變
+      if (近期任務.length < 5) {
+        const 編號 = 摘要.對話編號 || 路徑
+        let 任務狀態: RecentTask['status'] = 'stopped'
+        if (摘要.已結束) 任務狀態 = 'done'
+        else if (最近寫入) 任務狀態 = 'working'
+        近期任務.push({
+          id: 編號,
+          title: agy標題.get(編號) ?? 舊.recentTasks.find(任務 => 任務.id === 編號)?.title ?? '',
+          startedAt: agy檔名時間(項.name) ?? 項.mtimeMs - 摘要.經過毫秒,
+          durationMs: 摘要.已結束 ? 摘要.經過毫秒 : null,
+          status: 任務狀態,
+        })
+      }
+      if (!最近寫入) continue
+
       if (最近任務 === null || 項.mtimeMs > 最近任務) 最近任務 = 項.mtimeMs
       if (摘要.已結束) continue
       工作中 = true
       // agy 的修改時間會跟著寫入更新，約等於最後一行的時間，往回推就是開始時間
       // 同時有好幾個任務時，顯示最新開始的那個（和 Codex 相同）
       const 開始 = 項.mtimeMs - 摘要.經過毫秒
-      if (最新開始 === null || 開始 > 最新開始) 最新開始 = 開始
+      if (最新開始 === null || 開始 > 最新開始) {
+        最新開始 = 開始
+        回應次數 = 摘要.回應次數
+      }
     }
 
     // 快取只留這次看得到的檔案
@@ -825,7 +1083,6 @@ async function 檢查agy工作($: EngineInterface): Promise<void> {
     }
 
     // 先算出新狀態，和目前的比對，內容變了才寫入（工作中每秒都會跑，寫入會讓畫面重畫、按鈕閃動）
-    const 舊 = await read($, agy快照)
     let 開始 = 工作中 ? 最新開始 : null
     // 開始時間是用修改時間往回推的，每次寫入會差幾毫秒；差不到 2 秒就沿用上次的，狀態才不會每秒變
     if (開始 !== null && 舊.startedAt !== null && Math.abs(開始 - 舊.startedAt) < 2000) 開始 = 舊.startedAt
@@ -836,10 +1093,18 @@ async function 檢查agy工作($: EngineInterface): Promise<void> {
       // 只取到分鐘，任務寫紀錄時才不會一直變
       lastWorkAt: 最近任務 !== null ? Math.floor(最近任務 / 60000) * 60000 : 舊.lastWorkAt,
       quotas: 套用重置(舊.quotas, 現在, 額度 => ({ ...額度, remainingPercent: 100, resetsAt: null })),
+      recentTasks: 近期任務,
     }
     if (JSON.stringify(新) !== JSON.stringify(舊)) await update($, agy快照, () => 新)
-    // 任務剛結束：重讀額度
+    // 任務剛結束：重讀額度；開始或結束時補讀近期任務的標題
     if (舊.isWorking && !工作中) void 讀取agy狀態($)
+    if (舊.isWorking !== 工作中) void 讀取agy標題($)
+    // 任務剛開始時 agy 還沒建好對話標題：工作中的任務沒有標題就每 10 秒補讀一次
+    else if (近期任務.some(任務 => 任務.status === 'working' && !任務.title) && 現在 - 上次補讀標題 > 10000) {
+      上次補讀標題 = 現在
+      void 讀取agy標題($)
+    }
+    if ((await read($, 實況)).agyReplies !== 回應次數) await update($, 實況, 舊實況 => ({ ...舊實況, agyReplies: 回應次數 }))
   } catch {
     // 紀錄檔讀不到不影響其他功能，下次再試
   }
@@ -879,6 +1144,7 @@ async function 切換使用($: EngineInterface, 哪家: 'codex' | 'agy', 開: bo
     void 檢查agy工作($)
     void 讀取agy狀態($)
     void 讀取agy模型清單($)
+    void 讀取agy標題($)
   }
 }
 
@@ -929,11 +1195,46 @@ async function 全部重讀($: EngineInterface): Promise<void> {
   agy已讀取 = true
   await update($, 更新中, () => true)
   try {
-    await Promise.all([輪詢($, true), 檢查agy工作($), 讀取agy狀態($), 讀取agy模型清單($)])
+    await Promise.all([輪詢($, true), 檢查agy工作($), 讀取agy狀態($), 讀取agy模型清單($), 讀取agy標題($)])
   } finally {
     重讀中 = false
     await update($, 更新中, () => false)
   }
+}
+
+// ===== 任務紀錄面板 =====
+
+// 點近期任務：先開面板顯示基本資料，Codex 再讀整個紀錄檔補上內容；agy 的對話內容格式沒有公開，只顯示基本資料
+async function 開啟任務紀錄($: EngineInterface, 哪家: 'codex' | 'agy', 任務: RecentTask): Promise<void> {
+  await update($, 任務紀錄, () => ({
+    tool: 哪家,
+    task: 任務,
+    isLoading: 哪家 === 'codex',
+    prompt: '',
+    messages: [],
+    files: [],
+    commandCount: 0,
+    error: null,
+  }))
+  await $.ui.open({ id: 紀錄面板, title: 哪家 === 'codex' ? 'Codex 任務紀錄' : 'Antigravity 任務紀錄', focus: true })
+  if (哪家 !== 'codex') return
+
+  let 結果: Partial<TaskRecord>
+  try {
+    // 一次最多讀 4 MiB，大檔案分段讀
+    // shortcut: 分段處剛好切在中文字中間時那一行會解析失敗而略過，要完整時改成讀位元組再解碼
+    const 大小 = (await $.fs.stat(任務.id)).size
+    let 全文 = ''
+    for (let 起點 = 0; 起點 < 大小; 起點 += 4194304) {
+      全文 += await $.fs.read(任務.id, { offset: 起點, length: Math.min(4194304, 大小 - 起點) })
+    }
+    const 整理 = 解析任務紀錄(全文)
+    結果 = { prompt: 整理.交辦內容, messages: 整理.進度, files: 整理.修改檔案, commandCount: 整理.指令數 }
+  } catch (錯誤) {
+    結果 = { error: `讀不到紀錄檔：${錯誤 instanceof Error ? 錯誤.message : String(錯誤)}` }
+  }
+  // 讀檔期間又點了別筆任務，就不蓋掉
+  await update($, 任務紀錄, 舊 => (舊 && 舊.task.id === 任務.id ? { ...舊, ...結果, isLoading: false } : 舊))
 }
 
 // ===== 時間顯示 =====
@@ -948,6 +1249,15 @@ function 時分(毫秒: number): string {
 function 月日時分(毫秒: number): string {
   const 時間 = new Date(毫秒)
   return `${時間.getMonth() + 1}/${時間.getDate()} ${時分(毫秒)}`
+}
+
+// 近期任務的用時：45 秒、8 分 53 秒、1 小時 5 分
+function 用時文字(毫秒: number): string {
+  const 秒數 = Math.round(毫秒 / 1000)
+  if (秒數 < 60) return `${秒數} 秒`
+  const 分 = Math.floor(秒數 / 60)
+  if (分 < 60) return `${分} 分 ${秒數 % 60} 秒`
+  return `${Math.floor(分 / 60)} 小時 ${分 % 60} 分`
 }
 
 // 額度長條的名稱：5 小時、每週
@@ -1102,6 +1412,7 @@ export const register: Register = on => {
     const agy = await read($, agy快照)
     const 開關 = await read($, 啟用)
     const 正在更新 = await read($, 更新中)
+    const 目前實況 = await read($, 實況)
 
     // 沒開過狀態列就直接開面板時，第一次畫面板才全部重讀一次；讀完寫入狀態，面板會跟著重畫
     // 放進計時器：全部重讀一開始就寫入「更新中…」，畫面繪製當下不能寫狀態
@@ -1130,6 +1441,10 @@ export const register: Register = on => {
         </Box>
       </Box>
     )
+
+    // 工作中的大概進度，接在近期任務裡工作中那一筆的下面
+    const Codex進度 = 目前實況.codexMessage ? `最新：${目前實況.codexMessage}` : ''
+    const agy進度 = 目前實況.agyReplies > 0 ? `已回應 ${目前實況.agyReplies} 次` : ''
 
     // 兩家統一寫法：工作中顯示已執行幾分幾秒（沒有 Client 的介面只寫「工作中」），閒置顯示上次工作時間
     const Codex開始時間 = 狀態.isWorking ? 狀態.startedAt : null
@@ -1178,6 +1493,44 @@ export const register: Register = on => {
           if (開 !== 開關[哪家]) void 切換使用($, 哪家, 開)
         }}
       />
+    )
+
+    // 近期任務：每筆兩行，交辦內容的第一行，下面是開始時間與狀態；新的在前
+    // 工作中那一筆：標題前加順時針轉圈圖示（沒有 Svg 的介面改用綠點），下面多一行大概進度
+    // 整筆是一個按鈕，點了開啟任務紀錄面板；key 用任務編號，畫面重畫後仍認得是同一筆
+    const 近期任務清單 = (哪家: 'codex' | 'agy', 任務們: RecentTask[], 最新進度: string) => (
+      <Box key={`${哪家}-recent`} flexDirection="column" gap="sm">
+        <Text bold size="caption">
+          近期任務<Text dimColor>{任務們.length > 0 ? '　點一下查看紀錄' : ''}</Text>
+        </Text>
+        {任務們.length === 0 && <Text dimColor size="caption">還沒有任務紀錄</Text>}
+        {任務們.map(任務 => {
+          const 工作中 = 任務.status === 'working'
+          let 狀態文字 = '未完成'
+          if (工作中) 狀態文字 = '工作中'
+          else if (任務.status === 'done') 狀態文字 = 任務.durationMs === null ? '完成' : `完成 · 用時 ${用時文字(任務.durationMs)}`
+          // 工作中剛開始時交辦內容可能還沒寫進紀錄，稍後會補上
+          const 標題 = 任務.title || (工作中 ? '（讀取交辦內容中…）' : '（看不到交辦內容）')
+          return (
+            <Button key={`${哪家}-recent-${任務.id}`} label={`查看任務紀錄：${標題}`} plain onPress={() => void 開啟任務紀錄($, 哪家, 任務)}>
+              <Box flexDirection="column">
+                <Box flexDirection="row" alignItems="center" gap="sm" minWidth={0}>
+                  {工作中 && ('Svg' in 元件 ? (
+                    <元件.Svg key={`${哪家}-spinner`} source={轉圈圖示} alt="工作中" width={轉圈大小} height={轉圈大小} />
+                  ) : (
+                    <Text size="caption" color={每週色}>●</Text>
+                  ))}
+                  <Box flexShrink={1} minWidth={0}>
+                    <Text size="caption" wrap="truncate">{標題}</Text>
+                  </Box>
+                </Box>
+                <Text dimColor size="caption">{`${月日時分(任務.startedAt)} · ${狀態文字}`}</Text>
+                {工作中 && 最新進度 ? <Text dimColor size="caption" wrap="truncate">{最新進度}</Text> : ''}
+              </Box>
+            </Button>
+          )
+        })}
+      </Box>
     )
 
     const 關閉卡片 = (名稱: string, 哪家: 'codex' | 'agy') => (
@@ -1269,6 +1622,7 @@ export const register: Register = on => {
           }}
         />
         <Text dimColor size="caption">變更寫入 ~/.codex/config.toml，Codex 開新對話才會套用</Text>
+        {近期任務清單('codex', 狀態.recentTasks, Codex進度)}
         {狀態.error !== null && <Text color="red">讀取失敗：{狀態.error}</Text>}
       </Box>
     )
@@ -1419,6 +1773,7 @@ export const register: Register = on => {
           </Box>
         )}
         <Text dimColor size="caption">變更寫入 ~/.gemini/antigravity-cli/settings.json，Antigravity 下次執行就會套用</Text>
+        {近期任務清單('agy', agy.recentTasks, agy進度)}
         {agy.error !== null && <Text color="red">讀取失敗：{agy.error}</Text>}
       </Box>
     )
@@ -1436,6 +1791,77 @@ export const register: Register = on => {
         {都沒安裝 && <Text dimColor>沒有偵測到 Codex 或 Antigravity。安裝後開新對話就會出現。</Text>}
         {開關.codex ? 顯示Codex && Codex卡片 : 關閉卡片('Codex', 'codex')}
         {開關.agy ? 顯示agy && agy卡片 : 關閉卡片('Antigravity', 'agy')}
+      </Box>
+    )
+  })
+
+  // 任務紀錄面板：上面是任務名稱、開始時間與狀態；Codex 再列交辦內容、進度說明、改過的檔案
+  on('ui.render', { component: 'Pane', requestId: 紀錄面板 }, async ($, e) => {
+    const { Box, Text } = $.ui.resolve(e)
+    const 紀錄 = await read($, 任務紀錄)
+    if (!紀錄) return <Text dimColor>在 CLI 狀態面板的近期任務點一筆，就會在這裡顯示紀錄</Text>
+
+    const 任務 = 紀錄.task
+    let 狀態文字 = '未完成'
+    if (任務.status === 'working') 狀態文字 = '工作中'
+    else if (任務.status === 'done') 狀態文字 = 任務.durationMs === null ? '完成' : `完成 · 用時 ${用時文字(任務.durationMs)}`
+    const 標頭 = (
+      <Box key="record-head" flexDirection="column">
+        <Text bold>{任務.title || '（看不到交辦內容）'}</Text>
+        <Text dimColor size="caption">{`${紀錄.tool === 'codex' ? 'Codex' : 'Antigravity'} · ${月日時分(任務.startedAt)} 開始 · ${狀態文字}`}</Text>
+      </Box>
+    )
+
+    // agy：對話內容存在它自己的資料庫、格式沒有公開，只給基本資料與接續查看的指令
+    if (紀錄.tool === 'agy') {
+      const 有編號 = /^[0-9a-f-]{36}$/.test(任務.id)
+      return (
+        <Box flexDirection="column" gap="md">
+          {標頭}
+          {有編號 && <Text size="caption">{`對話編號：${任務.id}`}</Text>}
+          <Text dimColor size="caption">
+            {有編號
+              ? `Antigravity 的對話內容格式沒有公開，這裡只顯示基本資料。要看完整內容，可在終端機執行 agy -r ${任務.id} 接續這個對話。`
+              : 'Antigravity 的對話內容格式沒有公開，這裡只顯示基本資料。'}
+          </Text>
+        </Box>
+      )
+    }
+
+    // Codex：工作中打開的是當下的紀錄，要看最新進度就從近期任務再點一次
+    return (
+      <Box flexDirection="column" gap="md">
+        {標頭}
+        {紀錄.isLoading && <Text dimColor size="caption">讀取紀錄中…</Text>}
+        {紀錄.error !== null && <Text color="red">{紀錄.error}</Text>}
+        {!紀錄.isLoading && 紀錄.error === null && (
+          <Box key="record-body" flexDirection="column" gap="md">
+            <Box key="record-prompt" flexDirection="column" gap="xs">
+              <Text bold size="caption">交辦內容</Text>
+              <Text size="caption">{紀錄.prompt || '（看不到交辦內容）'}</Text>
+            </Box>
+            <Box key="record-messages" flexDirection="column" gap="sm">
+              <Text bold size="caption">{`進度說明（${紀錄.messages.length} 則）`}</Text>
+              {紀錄.messages.length === 0 && <Text dimColor size="caption">Codex 還沒寫進度說明</Text>}
+              {紀錄.messages.map((說明, 序) => (
+                <Box key={`record-message-${序}`} flexDirection="column">
+                  <Text dimColor size="caption">{時分(說明.at)}</Text>
+                  <Text size="caption">{說明.text}</Text>
+                </Box>
+              ))}
+            </Box>
+            <Box key="record-files" flexDirection="column" gap="xs">
+              <Text bold size="caption">{`修改的檔案（${紀錄.files.length} 個）`}</Text>
+              {/* 只記得到 Codex 直接編輯的檔案；用指令（例如 PowerShell 的 Set-Content）寫入的不會出現在紀錄裡 */}
+              {紀錄.files.length === 0 && <Text dimColor size="caption">沒有直接編輯的檔案（用指令寫入的檔案不會列在這裡）</Text>}
+              {紀錄.files.map((路徑, 序) => (
+                <Text key={`record-file-${序}`} size="caption" wrap="truncate">{路徑}</Text>
+              ))}
+            </Box>
+            <Text dimColor size="caption">{`共執行 ${紀錄.commandCount} 個指令`}</Text>
+            {任務.status === 'working' && <Text dimColor size="caption">任務還在進行，要看最新進度請在近期任務再點一次</Text>}
+          </Box>
+        )}
       </Box>
     )
   })

@@ -13,6 +13,7 @@ const 模型快取 = JSON.stringify({
 })
 const 紀錄 = [
   '{"timestamp":"2026-12-07T08:57:00.000Z","type":"event_msg","payload":{"type":"task_started"}}',
+  '{"timestamp":"2026-12-07T08:57:01.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"整理報表"}]}}',
   '{"timestamp":"2026-12-07T08:58:00.000Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":33.0,"window_minutes":10080,"resets_at":1796891397}}}}',
 ].join('\n')
 
@@ -126,10 +127,10 @@ test('面板畫出 Codex 與 agy 卡片、額度，選單會寫回設定檔', as
 
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
 
-  // 新對話不自動打開面板，也不啟動 agy（只檢查有沒有安裝）；Codex 紀錄檔讀一次
+  // 新對話不自動打開面板，也不啟動 agy（只檢查有沒有安裝）；Codex 紀錄檔讀檔頭（判斷是不是子代理）、尾段、交辦內容各一次
   expect(開啟紀錄).toHaveLength(0)
   expect(agy指令紀錄).toEqual([])
-  expect(紀錄讀取次數).toBe(1)
+  expect(紀錄讀取次數).toBe(3)
 
   // 橫列平常隱藏，/cli-panel 叫出來
   const 橫列屬性 = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 6, bodyColumns: 80, scroll: { offset: 0, bodyRows: 6 }, view: {} }
@@ -138,19 +139,19 @@ test('面板畫出 Codex 與 agy 卡片、額度，選單會寫回設定檔', as
   await 隱藏時.unmount()
   // 橫列沒顯示時，時間過去也不定時讀檔、不跑 agy
   await 時鐘.advance(10000)
-  expect(紀錄讀取次數).toBe(1)
+  expect(紀錄讀取次數).toBe(3)
   expect(agy指令紀錄).toEqual([])
 
   // 叫出橫列後馬上讀一次 agy 額度與模型清單
   await $.command.run({ command: 'cli-panel', args: '' } as never)
   await 時鐘.settle()
-  // 兩個指令同時啟動，先後不固定，排序後比對
-  expect(agy指令紀錄.map(指令 => 指令[1]).sort()).toEqual(['models', 'usage'])
+  // usage、models 與 conversations list（近期任務的標題）同時啟動，先後不固定，排序後比對
+  expect(agy指令紀錄.map(指令 => 指令[1]).sort()).toEqual(['conversations', 'models', 'usage'])
 
   // Codex 在工作：每秒檢查一次，但紀錄檔大小與修改時間沒變，就沿用上次結果不重讀
   await 時鐘.advance(3000)
   await 時鐘.advance(3000)
-  expect(紀錄讀取次數).toBe(1)
+  expect(紀錄讀取次數).toBe(3)
 
   // 額度與模型清單不定時查：過了 10 分鐘也不會再跑 agy
   const 打開時的agy指令數 = agy指令紀錄.length
@@ -180,10 +181,10 @@ test('面板畫出 Codex 與 agy 卡片、額度，選單會寫回設定檔', as
   expect(計時).toContain(`"開始時間":${Date.parse('2026-12-07T08:57:00.000Z')}`)
   expect(JSON.stringify(await 橫列.findAll({ type: 'Text' }))).toContain('Gemini 4 Hydrogen')
 
-  // 按 ↻ 重新整理：重讀 agy 額度與模型清單
+  // 按 ↻ 重新整理：重讀 agy 額度、模型清單與近期任務的標題
   await 橫列.press({ key: 'cli-refresh' })
   await 時鐘.settle()
-  expect(agy指令紀錄.length).toBe(打開時的agy指令數 + 2)
+  expect(agy指令紀錄.length).toBe(打開時的agy指令數 + 3)
 
   await 橫列.press({ key: 'cli-settings' })
   expect(開啟紀錄).toEqual(['cli-panel'])
@@ -203,7 +204,8 @@ test('面板畫出 Codex 與 agy 卡片、額度，選單會寫回設定檔', as
   const 面板計時 = JSON.stringify(await ui.findAll({ type: 'Client' }))
   expect(面板計時).toContain('工作中 · 已執行')
   expect(面板計時).toContain(`"開始時間":${Date.parse('2026-12-07T08:57:00.000Z')}`)
-  const 圖示們 = await ui.findAll({ type: 'Svg' })
+  // 只數兩家的 LOGO，不含近期任務裡工作中那一筆的轉圈圖示
+  const 圖示們 = (await ui.findAll({ type: 'Svg' })).filter(圖 => !JSON.stringify(圖).includes('"alt":"工作中"'))
   expect(圖示們).toHaveLength(2)
   expect(JSON.stringify(圖示們[0])).toContain('Codex 工作中')
   // 最上方一列只剩重新整理按鈕（重讀完就不顯示「更新中…」）；更新時間寫在兩張卡片的額度下方（現在 09:10 是本機 17:10）
@@ -589,7 +591,7 @@ test('側邊面板關掉 Codex：不讀檔、HUD 不顯示；重新打開馬上�
   await ui.unmount()
   ui = await $.ui.mount({ ...面板, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: '已關閉 · 不檢查也不顯示在 HUD' })).toBeUndefined()
-  expect(await ui.findAll({ type: 'Svg' })).toHaveLength(2)
+  expect((await ui.findAll({ type: 'Svg' })).filter(圖 => !JSON.stringify(圖).includes('"alt":"工作中"'))).toHaveLength(2)
   await ui.unmount()
 })
 
@@ -606,7 +608,7 @@ test('Codex 長任務：開始標記被擠出尾段、修改時間停在建檔�
   const 路徑 = (原始: string) => 原始.replace(/\\/g, '/')
   // 08:50 建檔開始，修改時間一直停在 08:50；尾段只有 08:59:30 的工具呼叫與額度，沒有開始或結束標記
   // 5 小時額度用了 40%，09:00:02 重置
-  const 檔頭 = '{"timestamp":"2026-12-07T08:50:00.000Z","type":"event_msg","payload":{"type":"task_started"}}\n'
+  let 檔頭 = '{"timestamp":"2026-12-07T08:50:00.000Z","type":"event_msg","payload":{"type":"task_started"}}\n'
   const 重置秒 = Date.parse('2026-12-07T09:00:02.000Z') / 1000
   let 尾段 =
     `{"timestamp":"2026-12-07T08:59:20.000Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":40.0,"window_minutes":300,"resets_at":${重置秒}}}}}\n` +
@@ -651,6 +653,18 @@ test('Codex 長任務：開始標記被擠出尾段、修改時間停在建檔�
   await 時鐘.advance(1000)
   expect(await 看HUD文字()).toBe(工作中文字)
 
+  // 剛開始交辦內容還沒寫進紀錄：近期任務先顯示讀取中，寫進去後下一次檢查補上
+  const 看面板文字 = async () => {
+    const ui = await $.ui.mount({ ...面板, surface: 'desktop' })
+    const 文字 = JSON.stringify(await ui.findAll({ type: 'Text' }))
+    await ui.unmount()
+    return 文字
+  }
+  expect(await 看面板文字()).toContain('（讀取交辦內容中…）')
+  檔頭 += '{"timestamp":"2026-12-07T08:50:01.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"整理月報"}]}}\n'
+  await 時鐘.advance(1000)
+  expect(await 看面板文字()).toContain('整理月報')
+
   // 寫入結束標記、檔案變大 → 只讀新增的部分，下一次檢查變回閒置；重置時間過了，額度顯示恢復
   尾段 += '\n{"timestamp":"2026-12-07T09:00:02.000Z","type":"event_msg","payload":{"type":"task_complete"}}'
   大小 = 600200
@@ -659,6 +673,106 @@ test('Codex 長任務：開始標記被擠出尾段、修改時間停在建檔�
   expect(閒置文字).not.toContain('工作中')
   expect(閒置文字).toContain('GPT 6.2 Sol')
   expect(閒置文字).toContain('5 小時額度剩 100%')
+})
+
+test('Codex 子代理有回合在跑時，經過時間仍從主任務開始算，不在兩者之間跳', async ($, on) => {
+  on('command.register', () => ({ value: { command: 'cli-panel' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('env.get', (_, e) => {
+    if (e.name === 'USERPROFILE') return { value: 'C:\\Users\\t' }
+    return { value: undefined }
+  })
+  const 時鐘 = mock.clock(on, { now: 現在 })
+  on('fs.exists', () => ({ value: true }))
+  const 路徑 = (原始: string) => 原始.replace(/\\/g, '/')
+  // 主任務 08:50 開始還沒結束；子代理 08:58 開始一個回合還沒結束，檔案比主任務新
+  const 主任務 = [
+    '{"timestamp":"2026-12-07T08:50:00.000Z","type":"session_meta","payload":{"id":"main","source":"exec"}}',
+    '{"timestamp":"2026-12-07T08:50:00.000Z","type":"event_msg","payload":{"type":"task_started"}}',
+    '{"timestamp":"2026-12-07T08:50:01.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"# 任務：實作快取\\n細節"}]}}',
+    '{"timestamp":"2026-12-07T08:55:00.000Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","content":[{"type":"Text","text":"資料庫腳本完成，正在改計費"}]}}}',
+    '{"timestamp":"2026-12-07T08:59:00.000Z","type":"response_item","payload":{"type":"function_call"}}',
+  ].join('\n')
+  // 更早一個已完成的主任務：08:00 建檔、08:05 結束
+  const 舊任務 = [
+    '{"timestamp":"2026-12-07T08:00:00.000Z","type":"event_msg","payload":{"type":"task_started"}}',
+    '{"timestamp":"2026-12-07T08:00:01.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"修好登入頁"}]}}',
+    '{"timestamp":"2026-12-07T08:02:00.000Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","command":["git","status"]}}}',
+    '{"timestamp":"2026-12-07T08:03:00.000Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","changes":{"E:/app/login.ts":{"type":"update"}}}}}',
+    '{"timestamp":"2026-12-07T08:04:59.000Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","content":[{"type":"Text","text":"登入頁已修好"}]}}}',
+    '{"timestamp":"2026-12-07T08:05:00.000Z","type":"event_msg","payload":{"type":"task_complete"}}',
+  ].join('\n')
+  const 子代理 = [
+    '{"timestamp":"2026-12-07T08:51:00.000Z","type":"session_meta","payload":{"id":"sub","parent_thread_id":"main","source":{"subagent":{"other":"guardian"}}}}',
+    '{"timestamp":"2026-12-07T08:58:00.000Z","type":"event_msg","payload":{"type":"task_started"}}',
+  ].join('\n')
+  on('fs.list', (_, e) => {
+    if (路徑(e.path) === `${家}/sessions`) return { value: [{ name: '2026', kind: 'dir', size: 0, mtimeMs: 0 }] as FsEntry[] }
+    if (路徑(e.path) === `${家}/sessions/2026`) return { value: [{ name: '12', kind: 'dir', size: 0, mtimeMs: 0 }] as FsEntry[] }
+    if (路徑(e.path) === `${家}/sessions/2026/12`) return { value: [{ name: '07', kind: 'dir', size: 0, mtimeMs: 0 }] as FsEntry[] }
+    return {
+      value: [
+        { name: 'rollout-main.jsonl', kind: 'file', size: 主任務.length, mtimeMs: Date.parse('2026-12-07T08:50:00.000Z') },
+        { name: 'rollout-sub.jsonl', kind: 'file', size: 子代理.length, mtimeMs: Date.parse('2026-12-07T08:51:00.000Z') },
+        { name: 'rollout-old.jsonl', kind: 'file', size: 舊任務.length, mtimeMs: Date.parse('2026-12-07T08:00:00.000Z') },
+      ] as FsEntry[],
+    }
+  })
+  on('fs.read', (_, e) => {
+    if (e.path.endsWith('config.toml')) return { value: 設定 }
+    if (e.path.endsWith('models_cache.json')) return { value: 模型快取 }
+    if (e.path.endsWith('rollout-old.jsonl')) return { value: 舊任務 }
+    return { value: e.path.endsWith('rollout-sub.jsonl') ? 子代理 : 主任務 }
+  })
+  on('process.run', () => Codex額度回應(33))
+  // 點近期任務時：開啟任務紀錄面板、讀紀錄檔大小
+  const 開啟: string[] = []
+  on('ui.open', (_, e) => {
+    開啟.push(e.id)
+    return { value: { isPlaced: true } }
+  })
+  on('fs.stat', () => ({ value: { kind: 'file', size: 舊任務.length, mtimeMs: 現在, isLink: false, version: 1 } }))
+  const 橫列屬性 = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 6, bodyColumns: 80, scroll: { offset: 0, bodyRows: 6 }, view: {} }
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.command.run({ command: 'cli-panel', args: '' } as never)
+  await 時鐘.settle()
+  const 橫列 = await $.ui.mount({ plugin: 'cli-panel', component: 'AbovePrompt', surface: 'desktop', props: 橫列屬性 })
+  const 文字 = JSON.stringify(await 橫列.findAll({ type: 'Client' }))
+  await 橫列.unmount()
+  expect(文字).toContain('Codex 工作中')
+  expect(文字).toContain(`"開始時間":${Date.parse('2026-12-07T08:50:00.000Z')}`)
+
+  // 側邊面板的近期任務：只列主任務（新的在前），子代理不算
+  const ui = await $.ui.mount({ ...面板, surface: 'desktop' })
+  const 面板文字 = (await ui.findAll({ type: 'Text' })).map(節點 => JSON.stringify(節點)).join('\n')
+  const 面板圖示 = JSON.stringify(await ui.findAll({ type: 'Svg' }))
+  await ui.unmount()
+  // 工作中那一筆：前面有轉圈圖示，下面多一行 Codex 最新的進度說明
+  expect(面板圖示).toContain('animateTransform')
+  expect(面板文字).toContain('最新：資料庫腳本完成，正在改計費')
+  expect(面板文字.indexOf('最新：資料庫腳本完成')).toBeGreaterThan(面板文字.indexOf('任務：實作快取'))
+  expect(面板文字).toContain('近期任務')
+  expect(面板文字).toContain('任務：實作快取')
+  expect(面板文字).toContain('修好登入頁')
+  expect(面板文字).toContain('完成 · 用時 5 分 0 秒')
+  expect(面板文字.indexOf('任務：實作快取')).toBeLessThan(面板文字.indexOf('修好登入頁'))
+
+  // 點已完成的那一筆：開啟任務紀錄面板，列出交辦內容、進度說明、改過的檔案與指令數
+  const 清單 = await $.ui.mount({ ...面板, surface: 'desktop' })
+  await 清單.press({ key: `codex-recent-${家}/sessions/2026/12/07/rollout-old.jsonl` })
+  await 時鐘.settle()
+  await 清單.unmount()
+  expect(開啟).toEqual(['cli-panel-task'])
+  const 紀錄面板 = await $.ui.mount({ ...面板, requestId: 'cli-panel-task', surface: 'desktop' })
+  const 紀錄文字 = JSON.stringify(await 紀錄面板.findAll({ type: 'Text' }))
+  await 紀錄面板.unmount()
+  expect(紀錄文字).toContain('修好登入頁')
+  expect(紀錄文字).toContain('進度說明（1 則）')
+  expect(紀錄文字).toContain('登入頁已修好')
+  expect(紀錄文字).toContain('修改的檔案（1 個）')
+  expect(紀錄文字).toContain('E:/app/login.ts')
+  expect(紀錄文字).toContain('共執行 1 個指令')
 })
 
 test('Codex 額度直接向官方查，不用對話紀錄裡的額度；開新對話時不查，查不到沿用上次', async ($, on) => {

@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import type { AgySnapshot, CodexSnapshot } from '../types'
 import { 經過時間文字 } from './elapsed'
-import { Codex顯示名稱, 左側段落們, 拆解agy模型, 挑選agy標籤, 改寫頂層設定, 解析agy紀錄, 解析agy額度, 解析Codex額度回應, 解析紀錄尾段, 讀取頂層設定, AGY圖示資料, GPT圖示資料, 單一圖示圖 } from './register'
+import { Codex顯示名稱, 左側段落們, 拆解agy模型, 挑選agy標籤, 改寫頂層設定, 解析agy紀錄, 解析agy對話標題, 解析agy額度, 找出交辦內容, 解析Codex額度回應, 解析紀錄尾段, 讀取頂層設定, AGY圖示資料, GPT圖示資料, 單一圖示圖 } from './register'
 
 const 設定 = [
   'model = "gpt-6.2-sol"',
@@ -61,7 +61,7 @@ test('agy 紀錄檔：Print mode 送出訊息才是任務，看得出結束與�
     'I1208 11:14:40.231177       1 manager.go:1034] CLI store manager shutting down',
   ].join('\n')
   // 11:13:05.155 到 11:14:40.231：精確到毫秒
-  expect(解析agy紀錄(任務)).toEqual({ 是任務: true, 已結束: false, 經過毫秒: 95076 })
+  expect(解析agy紀錄(任務)).toEqual({ 是任務: true, 已結束: false, 經過毫秒: 95076, 對話編號: '4900985b', 回應次數: 0 })
   expect(解析agy紀錄(任務 + '\nI1208 11:14:40.236935    6737 server.go:5144] Language server shutting down').已結束).toBe(true)
 
   // agy usage 的紀錄沒有 Print mode，不算任務
@@ -116,6 +116,7 @@ const Codex基本: CodexSnapshot = {
   effort: 'max',
   isFast: false,
   models: [],
+  recentTasks: [],
   error: null,
 }
 const agy基本: AgySnapshot = {
@@ -134,6 +135,7 @@ const agy基本: AgySnapshot = {
   planner: '',
   executor: '',
   defaultModel: '',
+  recentTasks: [],
   error: null,
 }
 const 五小時黃 = 'stroke="#EF9F27"'
@@ -238,4 +240,53 @@ test('Codex 顯示名稱：去掉 -、首字大寫，gpt 寫成 GPT、xhigh 寫�
   expect(Codex顯示名稱('ultra')).toBe('Ultra')
   // 沒讀到設定時的中文預設字樣原樣保留
   expect(Codex顯示名稱('（預設）')).toBe('（預設）')
+})
+test('Codex 交辦內容：跳過 AGENTS.md 與環境說明，取第一行並去掉 #；被切斷的行當作找不到', async () => {
+  const 檔頭 = [
+    '{"timestamp":"t","type":"session_meta","payload":{"source":"exec"}}',
+    '{"timestamp":"t","type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"系統提示"}]}}',
+    '{"timestamp":"t","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"# AGENTS.md instructions for E:\\\\x"}]}}',
+    '{"timestamp":"t","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>x</environment_context>"}]}}',
+    '{"timestamp":"t","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"\\n# 任務：實作快取\\n\\n工作目錄：E:\\\\x"}]}}',
+  ].join('\n')
+  expect(找出交辦內容(檔頭)).toBe('任務：實作快取')
+  expect(找出交辦內容(檔頭.slice(0, 檔頭.length - 20))).toBe('')
+})
+
+test('agy 對話標題：對應編號，(untitled) 當成空白，截斷的半個中文字換成…', async () => {
+  const 輸出 = [
+    'Saved conversations: 3 (total 4.0 MB)',
+    '',
+    'ID                                    SIZE      MODIFIED          STATUS  TITLE',
+    '11111111-2222-4333-8444-555555555555  2.8 MB    2026-12-08 16:45  idle    請畫一張賽車\uFFFD',
+    '22222222-3333-4444-8555-666666666666  992.0 KB  2026-12-08 16:45  idle    (untitled)',
+    '33333333-4444-4555-8666-777777777777  736.0 KB  2026-12-08 16:08  running 用終端機執行 Start-Sleep',
+  ].join('\r\n')
+  const 標題 = 解析agy對話標題(輸出)
+  expect(標題.get('11111111-2222-4333-8444-555555555555')).toBe('請畫一張賽車…')
+  expect(標題.get('22222222-3333-4444-8555-666666666666')).toBe('')
+  expect(標題.get('33333333-4444-4555-8666-777777777777')).toBe('用終端機執行 Start-Sleep')
+  expect(標題.size).toBe(3)
+})
+
+test('工作中的大概進度：Codex 取最新一則進度說明的第一行，agy 數送出訊息後呼叫模型幾次', async () => {
+  const 尾段 = [
+    '{"timestamp":"2026-12-07T08:00:00.000Z","type":"event_msg","payload":{"type":"task_started"}}',
+    '{"timestamp":"2026-12-07T08:00:01.000Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","content":[{"type":"Text","text":"先核對規格"}]}}}',
+    '{"timestamp":"2026-12-07T08:03:00.000Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","command":["git","status"]}}}',
+    '{"timestamp":"2026-12-07T08:05:00.000Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","content":[{"type":"Text","text":"\\n測試 139 項通過，正在整合計價\\n細節"}]}}}',
+  ].join('\n')
+  expect(解析紀錄尾段(尾段).最新說明).toBe('測試 139 項通過，正在整合計價')
+  expect(解析紀錄尾段(尾段.split('\n').slice(0, 1).join('\n')).最新說明).toBe(null)
+
+  const agy紀錄 = [
+    'I1208 16:44:11.112426  1 printmode.go:209] Print mode: starting (promptLength=633)',
+    'I1208 16:44:11.200000  9 http_helpers.go:817] URL: https://x.googleapis.com/v1internal:loadCodeAssist',
+    'I1208 16:44:12.700017  1 session.go:204] Print mode: conversation=11111111-2222-4333-8444-555555555555, sending message',
+    'I1208 16:44:16.341844  2085 http_helpers.go:817] URL: https://x.googleapis.com/v1internal:streamGenerateContent?alt=sse',
+    'I1208 16:44:43.978475  5021 http_helpers.go:817] URL: https://x.googleapis.com/v1internal:generateContent',
+  ].join('\n')
+  const 摘要 = 解析agy紀錄(agy紀錄)
+  expect(摘要.回應次數).toBe(2)
+  expect(摘要.對話編號).toBe('11111111-2222-4333-8444-555555555555')
 })

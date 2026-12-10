@@ -3,6 +3,18 @@ export type ModelOption = { slug: string; efforts: string[] }
 // 一個額度視窗：Plus 有 5 小時與每週兩個，Pro 只有每週
 export type QuotaWindow = { usedPercent: number; windowMinutes: number | null; resetsAt: number | null }
 
+// 側邊面板「近期任務」的一筆：Codex 是一個主任務紀錄檔（不含子代理），agy 是一次 agy -p
+export type RecentTask = {
+  // Codex 是紀錄檔路徑，agy 是對話編號（拿不到時用紀錄檔路徑）
+  id: string
+  // 交辦內容的第一行；讀不到時是空字串
+  title: string
+  startedAt: number
+  // 工作中、或沒有結束就停了的是 null
+  durationMs: number | null
+  status: 'working' | 'done' | 'stopped'
+}
+
 export type CodexSnapshot = {
   // 有 ~/.codex 資料夾才算有裝 Codex；沒裝時面板與 HUD 都不顯示
   isInstalled: boolean
@@ -16,6 +28,8 @@ export type CodexSnapshot = {
   effort: string
   isFast: boolean
   models: ModelOption[]
+  // 最近 5 個任務，新的在前
+  recentTasks: RecentTask[]
   error: string | null
 }
 
@@ -41,7 +55,33 @@ export type AgySnapshot = {
   executor: string
   // 沒設定 model 時，agy -p "/model" 回報的實際模型標籤
   defaultModel: string
+  // 最近 5 次 agy -p，新的在前
+  recentTasks: RecentTask[]
   error: string | null
+}
+
+// 點近期任務開啟的「任務紀錄」面板內容；Codex 讀整個紀錄檔整理，agy 只有近期任務裡的基本資料
+export type TaskRecord = {
+  tool: 'codex' | 'agy'
+  task: RecentTask
+  // Codex 正在讀紀錄檔
+  isLoading: boolean
+  // 完整交辦內容（太長時截斷）
+  prompt: string
+  // Codex 寫給使用者的每一則進度說明，依時間排；最後一則通常是結束時的回覆
+  messages: { at: number; text: string }[]
+  // 改過的檔案路徑
+  files: string[]
+  commandCount: number
+  error: string | null
+}
+
+// 工作中的簡要實況，只有側邊面板讀，變動時不會讓輸入框上方的狀態列重畫（重畫會讓按鈕閃動）
+export type LiveStatus = {
+  // Codex 最新一則進度說明的第一行；閒置或還沒寫說明時是空字串
+  codexMessage: string
+  // agy 這次任務已回應幾次（模型呼叫次數）；閒置時是 0
+  agyReplies: number
 }
 
 // 側邊面板的使用開關；關掉的那一家不檢查、不讀檔、不跑程式，HUD 也不顯示。另存一份在 $.store，下次對話沿用
@@ -56,6 +96,8 @@ declare module 'claude-code' {
       enabledTools: EnabledTools
       // 正在全部重讀（按重新整理或打開狀態列時），側邊面板顯示「更新中…」
       isRefreshing: boolean
+      liveStatus: LiveStatus
+      taskRecord: TaskRecord | null
     }
   }
 }
