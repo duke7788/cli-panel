@@ -208,9 +208,11 @@ test('面板畫出 Codex 與 agy 卡片、額度，選單會寫回設定檔', as
   const 圖示們 = (await ui.findAll({ type: 'Svg' })).filter(圖 => !JSON.stringify(圖).includes('"alt":"工作中"'))
   expect(圖示們).toHaveLength(2)
   expect(JSON.stringify(圖示們[0])).toContain('Codex 工作中')
-  // 最上方一列只剩重新整理按鈕（重讀完就不顯示「更新中…」）；更新時間寫在兩張卡片的額度下方（現在 09:10 是本機 17:10）
+  // 最上方一列只剩重新整理按鈕（重讀完就不顯示「更新中…」）；更新時間寫在兩張卡片「額度」小標題右邊（現在 09:10 是本機 17:10）
   expect(await ui.find({ type: 'Text', text: '更新中…' })).toBeUndefined()
-  expect(await ui.findAll({ type: 'Text', text: '額度更新於 12/7 17:10' })).toHaveLength(2)
+  expect(await ui.findAll({ type: 'Text', text: '更新於 12/7 17:10' })).toHaveLength(2)
+  // 兩張卡片都分成額度、近期任務、設定三個小標題區塊
+  for (const 區名 of ['額度', '近期任務', '設定']) expect(await ui.findAll({ type: 'Text', text: 區名 })).toHaveLength(2)
   expect(JSON.stringify(await ui.findAll({ type: 'Button' }))).toContain('pane-refresh')
   expect(JSON.stringify(圖示們[0])).toContain('animate')
   expect(JSON.stringify(圖示們).includes('isInteractive')).toBe(false)

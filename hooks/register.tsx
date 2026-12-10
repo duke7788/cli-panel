@@ -631,9 +631,9 @@ async function 輪詢($: EngineInterface, 完整: boolean, 查額度 = 完整): 
       const 進行中 =
         摘要.開始時間 !== null && (摘要.結束時間 === null || 摘要.開始時間 > 摘要.結束時間)
 
-      // 側邊面板的近期任務：下過指令的最新 5 個，交辦內容每個檔案只讀一次檔頭
+      // 側邊面板的近期任務：下過指令的最新 3 個，交辦內容每個檔案只讀一次檔頭
       // shortcut: 一個紀錄檔算一筆、用時從建檔算到最後一次結束，互動式多輪對話的用時會包含中間閒置
-      if (有任務 && 近期任務.length < 5) {
+      if (有任務 && 近期任務.length < 3) {
         let 交辦內容 = 交辦內容快取.get(檔.路徑)
         if (交辦內容 === undefined) {
           交辦內容 = 找出交辦內容(await $.fs.read(檔.路徑, { offset: 0, length: 393216 }))
@@ -1131,8 +1131,8 @@ async function 檢查agy工作($: EngineInterface): Promise<void> {
     for (const 項 of 紀錄檔們) {
       // 30 分鐘沒寫入的不算工作中：已經結束，或 agy 異常中斷沒寫結束訊息
       const 最近寫入 = 現在 - 項.mtimeMs <= 30 * 60 * 1000
-      // 較舊的紀錄檔只為了湊近期任務：湊滿 5 筆、或往回看了 50 個就停（agy usage、agy models 也會留紀錄檔）
-      if (!最近寫入 && (近期任務.length >= 5 || 往回看了 >= 50)) continue
+      // 較舊的紀錄檔只為了湊近期任務：湊滿 3 筆、或往回看了 50 個就停（agy usage、agy models 也會留紀錄檔）
+      if (!最近寫入 && (近期任務.length >= 3 || 往回看了 >= 50)) continue
       if (!最近寫入) 往回看了++
 
       const 路徑 = `${資料夾}/${項.name}`
@@ -1148,7 +1148,7 @@ async function 檢查agy工作($: EngineInterface): Promise<void> {
       if (!摘要.是任務) continue
 
       // 側邊面板的近期任務：開始時間用檔名的時間，不用修改時間往回推，工作中狀態才不會每秒變
-      if (近期任務.length < 5) {
+      if (近期任務.length < 3) {
         const 編號 = 摘要.對話編號 || 路徑
         let 任務狀態: RecentTask['status'] = 'stopped'
         if (摘要.已結束) 任務狀態 = 'done'
@@ -1577,6 +1577,14 @@ export const register: Register = on => {
       )
     }
 
+    // 卡片裡每一區的小標題：左邊是區名，右邊是這一區的補充資訊（沒有就空著）
+    const 區塊標題 = (key: string, 標題: string, 補充: string) => (
+      <Box key={key} flexDirection="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap="sm">
+        <Text bold size="caption">{標題}</Text>
+        {補充 ? <Text dimColor size="caption">{補充}</Text> : ''}
+      </Box>
+    )
+
     // 使用開關：關掉後不檢查、不讀檔、不跑程式，HUD 也不顯示
     const 開關選單 = (哪家: 'codex' | 'agy') => (
       <Select
@@ -1599,9 +1607,7 @@ export const register: Register = on => {
     // 整筆是一個按鈕，點了開啟任務紀錄面板；key 用任務編號，畫面重畫後仍認得是同一筆
     const 近期任務清單 = (哪家: 'codex' | 'agy', 任務們: RecentTask[], 最新進度: string) => (
       <Box key={`${哪家}-recent`} flexDirection="column" gap="sm">
-        <Text bold size="caption">
-          近期任務<Text dimColor>{任務們.length > 0 ? '　點一下查看紀錄' : ''}</Text>
-        </Text>
+        {區塊標題(`${哪家}-recent-title`, '近期任務', 任務們.length > 0 ? '點一下查看紀錄' : '')}
         {任務們.length === 0 && <Text dimColor size="caption">還沒有任務紀錄</Text>}
         {任務們.map(任務 => {
           const 工作中 = 任務.status === 'working'
@@ -1657,31 +1663,59 @@ export const register: Register = on => {
     for (const 等級 of 可用等級) 推理選項.push({ value: 等級, label: Codex顯示名稱(等級) })
     if (!推理選項.some(項 => 項.value === 狀態.effort)) 推理選項.push({ value: 狀態.effort, label: Codex顯示名稱(狀態.effort) })
 
+    // 卡片由上到下分四區：狀態（標題列，使用開關靠右）→ 額度 → 近期任務 → 設定；
+    // 每區一個小標題，標題右邊放這一區的補充資訊（更新時間、點一下查看紀錄、版本）
     const Codex卡片 = (
-      <Box key="codex-card" flexDirection="column" gap="sm" borderStyle="round" padding="md">
-        {卡片標題('Codex', GPT圖示資料(狀態), 狀態說明, Codex開始時間)}
-        {開關選單('codex')}
+      <Box key="codex-card" flexDirection="column" gap="md" borderStyle="round" padding="md">
+        <Box key="codex-head" flexDirection="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap="sm">
+          {卡片標題('Codex', GPT圖示資料(狀態), 狀態說明, Codex開始時間)}
+          {開關選單('codex')}
+        </Box>
 
-        {/* Plus 有 5 小時與每週兩條，Pro 只有每週一條；顏色和 HUD 圓環一致 */}
-        {狀態.quotas.length === 0 ? (
-          <Text dimColor size="caption">還沒有額度資料，按 ↻ 重新整理查詢</Text>
-        ) : (
-          狀態.quotas.map(視窗 => (
-            <Box key={`quota-${視窗.windowMinutes ?? 'x'}`} flexDirection="column">
+        {/* Plus 有 5 小時與每週兩條，Pro 只有每週一條；顏色和 HUD 圓環一致；重置時間併在長條右邊的數值裡 */}
+        <Box key="codex-quota" flexDirection="column" gap="xs">
+          {區塊標題('codex-quota-title', '額度', 狀態.quotaUpdatedAt !== null ? `更新於 ${月日時分(狀態.quotaUpdatedAt)}` : '')}
+          {狀態.quotas.length === 0 ? (
+            <Text dimColor size="caption">還沒有額度資料，按 ↻ 重新整理查詢</Text>
+          ) : (
+            狀態.quotas.map(視窗 => (
               <Progress
+                key={`quota-${視窗.windowMinutes ?? 'x'}`}
                 label={週期名稱(視窗.windowMinutes)}
                 value={剩餘百分比(視窗)}
                 max={100}
-                valueText={`剩 ${剩餘百分比(視窗)}%`}
+                valueText={視窗.resetsAt !== null ? `剩 ${剩餘百分比(視窗)}% · 重置 ${月日時分(視窗.resetsAt)}` : `剩 ${剩餘百分比(視窗)}%`}
                 color={視窗.windowMinutes !== null && 視窗.windowMinutes < 1440 ? 五小時色 : 每週色}
               />
-              {視窗.resetsAt !== null && <Text dimColor size="caption">{`重置於 ${月日時分(視窗.resetsAt)}`}</Text>}
-            </Box>
-          ))
-        )}
-        {/* 更新時間只寫一次，放在額度下方，和 agy 卡片相同 */}
-        {狀態.quotaUpdatedAt !== null && <Text dimColor size="caption">額度更新於 {月日時分(狀態.quotaUpdatedAt)}</Text>}
+            ))
+          )}
+        </Box>
 
+        {近期任務清單('codex', 狀態.recentTasks, Codex進度)}
+
+        {/* 設定：小標題右邊是版本，有新版時旁邊放更新按鈕；工作中不給按（檔案被占用會失敗），更新期間顯示更新中 */}
+        <Box key="codex-settings" flexDirection="column" gap="xs">
+          <Box key="codex-settings-title" flexDirection="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap="sm">
+            <Text bold size="caption">設定</Text>
+            {狀態.version !== '' && (
+              <Box flexDirection="row" alignItems="center" flexWrap="wrap" gap="sm">
+                <Text dimColor size="caption">
+                  {`版本 ${狀態.version}`}
+                  {有新版(狀態.version, 狀態.latestVersion) ? ` · 有新版 ${狀態.latestVersion}` : 狀態.latestVersion ? ' · 已是最新' : ''}
+                </Text>
+                {有新版(狀態.version, 狀態.latestVersion) &&
+                  (正在更新Codex ? (
+                    <Text dimColor size="caption">更新中…</Text>
+                  ) : 狀態.isWorking ? (
+                    <Text dimColor size="caption">（任務結束後才能更新）</Text>
+                  ) : (
+                    <Button key="codex-update" label={`更新到 ${狀態.latestVersion}`} onPress={() => void 更新Codex($)} />
+                  ))}
+              </Box>
+            )}
+          </Box>
+          {/* 三個選單排成一列，放不下時自動換行 */}
+          <Box key="codex-selects" flexDirection="row" flexWrap="wrap" gap="sm">
         <Select
           key="model"
           label="模型"
@@ -1700,7 +1734,7 @@ export const register: Register = on => {
         />
         <Select
           key="effort"
-          label="推理深度"
+          label="深度"
           options={推理選項}
           value={狀態.effort}
           onSelect={值 => {
@@ -1709,7 +1743,7 @@ export const register: Register = on => {
         />
         <Select
           key="fast"
-          label="快速模式"
+          label="快速"
           options={[
             { value: 'on', label: '開（較快，較耗額度）' },
             { value: 'off', label: '關' },
@@ -1720,25 +1754,9 @@ export const register: Register = on => {
             if (開 !== 狀態.isFast) void 寫入設定($, [{ 鍵: 'service_tier', 值: 開 ? 'priority' : null }])
           }}
         />
-        <Text dimColor size="caption">變更寫入 ~/.codex/config.toml，Codex 開新對話才會套用</Text>
-        {/* 版本：有新版時旁邊放更新按鈕；工作中不給按（檔案被占用會失敗），更新期間顯示更新中 */}
-        {狀態.version !== '' && (
-          <Box key="codex-version" flexDirection="row" alignItems="center" flexWrap="wrap" gap="sm">
-            <Text dimColor size="caption">
-              {`版本 ${狀態.version}`}
-              {有新版(狀態.version, 狀態.latestVersion) ? ` · 有新版 ${狀態.latestVersion}` : 狀態.latestVersion ? ' · 已是最新' : ''}
-            </Text>
-            {有新版(狀態.version, 狀態.latestVersion) &&
-              (正在更新Codex ? (
-                <Text dimColor size="caption">更新中…</Text>
-              ) : 狀態.isWorking ? (
-                <Text dimColor size="caption">（任務結束後才能更新）</Text>
-              ) : (
-                <Button key="codex-update" label={`更新到 ${狀態.latestVersion}`} onPress={() => void 更新Codex($)} />
-              ))}
           </Box>
-        )}
-        {近期任務清單('codex', 狀態.recentTasks, Codex進度)}
+          <Text dimColor size="caption">寫入 ~/.codex/config.toml，Codex 開新對話才套用</Text>
+        </Box>
         {狀態.error !== null && <Text color="red">讀取失敗：{狀態.error}</Text>}
       </Box>
     )
@@ -1832,30 +1850,42 @@ export const register: Register = on => {
       )
     }
 
+    // 排法和 Codex 卡片相同：狀態（使用開關靠右）→ 額度 → 近期任務 → 設定
     const agy卡片 = (
-      <Box key="agy-card" flexDirection="column" gap="sm" borderStyle="round" padding="md">
-        {卡片標題('Antigravity', AGY圖示資料(agy), agy狀態說明, agy開始時間)}
-        {開關選單('agy')}
+      <Box key="agy-card" flexDirection="column" gap="md" borderStyle="round" padding="md">
+        <Box key="agy-head" flexDirection="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap="sm">
+          {卡片標題('Antigravity', AGY圖示資料(agy), agy狀態說明, agy開始時間)}
+          {開關選單('agy')}
+        </Box>
 
-        {Gemini額度.map(額度 => (
-          <Box key={`agy-${額度.label}`} flexDirection="column">
+        {/* Gemini 額度畫長條，重置時間併在數值裡；Claude／GPT 每組一行文字接在下面 */}
+        <Box key="agy-quota" flexDirection="column" gap="xs">
+          {區塊標題('agy-quota-title', '額度', agy.quotaUpdatedAt !== null ? `更新於 ${月日時分(agy.quotaUpdatedAt)}` : '')}
+          {Gemini額度.length === 0 && Object.keys(其他額度).length === 0 && (
+            <Text dimColor size="caption">還沒有額度資料，按 ↻ 重新整理查詢</Text>
+          )}
+          {Gemini額度.map(額度 => (
             <Progress
+              key={`agy-${額度.label}`}
               label={額度.label.replace(/^Gemini /, '')}
               value={額度.remainingPercent}
               max={100}
-              valueText={`剩 ${額度.remainingPercent}%`}
+              valueText={`剩 ${額度.remainingPercent}% · ${額度.resetsAt === null ? '尚未使用' : `重置 ${月日時分(額度.resetsAt)}`}`}
               color={額度.label === 'Gemini 5 小時' ? 五小時色 : 每週色}
             />
-            <Text dimColor size="caption">{額度.resetsAt === null ? '尚未使用' : `重置於 ${月日時分(額度.resetsAt)}`}</Text>
-          </Box>
-        ))}
-        {Object.keys(其他額度).map(群組 => (
-          <Text key={`agy-other-${群組}`} dimColor size="caption">
-            {群組}：{(其他額度[群組] ?? []).join('・')}
-          </Text>
-        ))}
-        {agy.quotaUpdatedAt !== null && <Text dimColor size="caption">額度更新於 {月日時分(agy.quotaUpdatedAt)}</Text>}
+          ))}
+          {Object.keys(其他額度).map(群組 => (
+            <Text key={`agy-other-${群組}`} dimColor size="caption">
+              {群組}：{(其他額度[群組] ?? []).join('・')}
+            </Text>
+          ))}
+        </Box>
 
+        {近期任務清單('agy', agy.recentTasks, agy進度)}
+
+        <Box key="agy-settings" flexDirection="column" gap="xs">
+          {區塊標題('agy-settings-title', '設定', agy.version !== '' ? `版本 ${agy.version} · 會自動在背景更新` : '')}
+          <Box key="agy-selects" flexDirection="row" flexWrap="wrap" gap="sm">
         <Select
           key="agy-model"
           label="模型"
@@ -1872,7 +1902,7 @@ export const register: Register = on => {
         {agy深度選項.length > 0 && (
           <Select
             key="agy-effort"
-            label="推理深度"
+            label="深度"
             options={agy深度選項}
             value={agy目前.深度}
             onSelect={值 => {
@@ -1881,16 +1911,16 @@ export const register: Register = on => {
             }}
           />
         )}
-        {agy目前.模型.startsWith('Orchestrator') && (
-          <Box key="agy-orchestrator" flexDirection="column" gap="sm" paddingLeft="md">
-            <Text dimColor size="caption">Orchestrator：決策模型負責規劃，執行模型負責動手</Text>
-            {協調選單('planner')}
-            {協調選單('executor')}
           </Box>
-        )}
-        <Text dimColor size="caption">變更寫入 ~/.gemini/antigravity-cli/settings.json，Antigravity 下次執行就會套用</Text>
-        {agy.version !== '' && <Text key="agy-version" dimColor size="caption">{`版本 ${agy.version} · 會自動在背景更新`}</Text>}
-        {近期任務清單('agy', agy.recentTasks, agy進度)}
+          {agy目前.模型.startsWith('Orchestrator') && (
+            <Box key="agy-orchestrator" flexDirection="column" gap="sm" paddingLeft="md">
+              <Text dimColor size="caption">Orchestrator：決策模型負責規劃，執行模型負責動手</Text>
+              {協調選單('planner')}
+              {協調選單('executor')}
+            </Box>
+          )}
+          <Text dimColor size="caption">寫入 ~/.gemini/antigravity-cli/settings.json，Antigravity 下次執行就套用</Text>
+        </Box>
         {agy.error !== null && <Text color="red">讀取失敗：{agy.error}</Text>}
       </Box>
     )
