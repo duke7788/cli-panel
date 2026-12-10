@@ -1607,7 +1607,7 @@ export const register: Register = on => {
     // 整筆是一個按鈕，點了開啟任務紀錄面板；key 用任務編號，畫面重畫後仍認得是同一筆
     const 近期任務清單 = (哪家: 'codex' | 'agy', 任務們: RecentTask[], 最新進度: string) => (
       <Box key={`${哪家}-recent`} flexDirection="column" gap="sm">
-        {區塊標題(`${哪家}-recent-title`, '近期任務', 任務們.length > 0 ? '點一下查看紀錄' : '')}
+        {區塊標題(`${哪家}-recent-title`, '近期任務', '')}
         {任務們.length === 0 && <Text dimColor size="caption">還沒有任務紀錄</Text>}
         {任務們.map(任務 => {
           const 工作中 = 任務.status === 'working'
@@ -1664,9 +1664,9 @@ export const register: Register = on => {
     if (!推理選項.some(項 => 項.value === 狀態.effort)) 推理選項.push({ value: 狀態.effort, label: Codex顯示名稱(狀態.effort) })
 
     // 卡片由上到下分四區：狀態（標題列，使用開關靠右）→ 額度 → 近期任務 → 設定；
-    // 每區一個小標題，標題右邊放這一區的補充資訊（更新時間、點一下查看紀錄、版本）
+    // 每區一個小標題，標題右邊放這一區的補充資訊（更新時間、版本）
     const Codex卡片 = (
-      <Box key="codex-card" flexDirection="column" gap="md" borderStyle="round" padding="md">
+      <Box key="codex-card" flexDirection="column" gap="xl" borderStyle="round" padding="md">
         <Box key="codex-head" flexDirection="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap="sm">
           {卡片標題('Codex', GPT圖示資料(狀態), 狀態說明, Codex開始時間)}
           {開關選單('codex')}
@@ -1852,7 +1852,7 @@ export const register: Register = on => {
 
     // 排法和 Codex 卡片相同：狀態（使用開關靠右）→ 額度 → 近期任務 → 設定
     const agy卡片 = (
-      <Box key="agy-card" flexDirection="column" gap="md" borderStyle="round" padding="md">
+      <Box key="agy-card" flexDirection="column" gap="xl" borderStyle="round" padding="md">
         <Box key="agy-head" flexDirection="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap="sm">
           {卡片標題('Antigravity', AGY圖示資料(agy), agy狀態說明, agy開始時間)}
           {開關選單('agy')}
