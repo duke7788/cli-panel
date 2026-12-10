@@ -933,7 +933,7 @@ test('版本：Codex 有新版時顯示更新按鈕，按下用 npm 更新後顯
   const 更新腳本: string[] = []
   on('process.run', (_, e) => {
     const 輸入 = String(e.init?.stdin ?? '')
-    if (e.argv[0] === 'powershell.exe' && 輸入.includes('npm install')) {
+    if (e.argv[0] === 'powershell.exe' && 輸入.includes('npm.cmd install')) {
       更新腳本.push(輸入)
       已安裝 = '0.175.0'
       return { value: { exitCode: 0, stdout: 'changed 1 package', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
@@ -969,13 +969,15 @@ test('版本：Codex 有新版時顯示更新按鈕，按下用 npm 更新後顯
   expect(畫面.按鈕).toContain('codex-update')
   expect(畫面.文字).toContain('版本 1.5.28 · 會自動在背景更新')
 
-  // 按更新：跑 npm install -g @openai/codex@latest，完成後重讀版本
+  // 按更新：跑 npm.cmd install -g @openai/codex@latest（避開會被執行原則擋下的 npm.ps1），完成後重讀版本
   const ui = await $.ui.mount({ ...面板, surface: 'desktop' })
   await ui.press({ key: 'codex-update' })
   await 時鐘.settle()
   await ui.unmount()
   expect(更新腳本).toHaveLength(1)
-  expect(更新腳本[0]).toContain('npm install -g @openai/codex@latest')
+  expect(更新腳本[0]).toContain('npm.cmd install -g @openai/codex@latest')
+  // npm 沒跑起來（結束代碼是空的）要當失敗，不能誤報已更新
+  expect(更新腳本[0]).toContain('if ($null -eq $LASTEXITCODE) { exit 1 }')
   expect(提示).toContain('Codex 已更新到 0.175.0')
   畫面 = await 看面板()
   expect(畫面.文字).toContain('版本 0.175.0')

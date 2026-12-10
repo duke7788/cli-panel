@@ -790,10 +790,13 @@ export function 有新版(目前: string, 最新: string): boolean {
 }
 
 // 桌面版的 PATH 可能是舊的，先重新載入再跑 npm；最後把 npm 的結束代碼傳回來
+// 明確呼叫 npm.cmd：寫 npm 會找到 npm.ps1，Windows 預設的執行原則會擋下 .ps1，npm 根本沒跑
+// npm 沒跑起來時 $LASTEXITCODE 是空的，exit 空值會變成 0，所以空值一律當失敗
 // shortcut: 只支援 Windows（靠 powershell.exe），和額度查詢相同
 const Codex更新腳本 = [
   "$env:Path = [Environment]::GetEnvironmentVariable('Path','User') + ';' + [Environment]::GetEnvironmentVariable('Path','Machine')",
-  'npm install -g @openai/codex@latest',
+  'npm.cmd install -g @openai/codex@latest',
+  'if ($null -eq $LASTEXITCODE) { exit 1 }',
   'exit $LASTEXITCODE',
   '',
 ].join('\r\n')
