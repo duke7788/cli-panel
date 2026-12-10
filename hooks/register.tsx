@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
 
-import type { AgyQuota, AgySnapshot, CodexSnapshot, EnabledTools, LiveStatus, ModelOption, QuotaWindow, RecentTask, TaskRecord } from '../types'
+import type { AgyQuota, AgySnapshot, CodexSnapshot, EnabledTools, LiveStatus, ModelOption, PanelVersion, QuotaWindow, RecentTask, TaskRecord } from '../types'
 
 const 面板 = 'cli-panel'
 const 面板標題 = 'CLI 狀態'
@@ -32,6 +32,14 @@ const 快照 = atom({ plugin: 'cli-panel', key: 'snapshot' } as const, 初始快
 
 // 正在用 npm 更新 Codex
 const 更新Codex中 = atom({ plugin: 'cli-panel', key: 'isUpdatingCodex' } as const, false)
+
+// cli-panel 自己的版本與 GitHub 上的最新版本
+const 面板版本 = atom({ plugin: 'cli-panel', key: 'panelVersion' } as const, {
+  version: '',
+  latestVersion: '',
+  isGit: false,
+  isUpdating: false,
+} as PanelVersion)
 
 // 工作中的簡要實況：Codex 最新進度說明、agy 已回應次數；另放一份，HUD 不讀它，有新進度時 HUD 才不會重畫
 const 實況 = atom({ plugin: 'cli-panel', key: 'liveStatus' } as const, { codexMessage: '', agyReplies: 0 } as LiveStatus)
@@ -830,6 +838,93 @@ async function 更新Codex($: EngineInterface): Promise<void> {
   }
 }
 
+// ===== cli-panel 自己的版本與更新（GitHub duke7788/cli-panel）=====
+
+// 讀本機 plugin.json 的版本、資料夾是不是 git，並向 GitHub 查最新版本；查不到沿用上次的，不提示
+async function 讀取面板版本($: EngineInterface): Promise<void> {
+  let 本機版本 = ''
+  let 是git = false
+  try {
+    本機版本 = JSON.parse(await $.fs.read(`${$.plugin.root}/.claude-plugin/plugin.json`)).version ?? ''
+    是git = await $.fs.exists(`${$.plugin.root}/.git`)
+  } catch {
+    // 讀不到就不顯示版本
+  }
+
+  let 最新版本: string | null = null
+  try {
+    const 回應 = await $.http.fetch('https://raw.githubusercontent.com/duke7788/cli-panel/main/.claude-plugin/plugin.json', { timeoutMs: 10000 })
+    const 版本 = 回應.ok ? JSON.parse(回應.text).version : null
+    if (typeof 版本 === 'string') 最新版本 = 版本
+  } catch {
+    // 斷網或 GitHub 沒回應，下次再查
+  }
+
+  await update($, 面板版本, 舊 => ({ ...舊, version: 本機版本, isGit: 是git, latestVersion: 最新版本 ?? 舊.latestVersion }))
+}
+
+// 用目前這個 Claude 程式更新外掛；GitHub 的 marketplace.json 也叫 local-mods，從 GitHub 安裝或本機資料夾安裝都是 cli-panel@local-mods
+// 程式位置由 CLAUDE_PID 找（桌面版內附、原生安裝都是 claude.exe）；用 npm 裝的 Claude 會找到 node.exe，改找 PATH 上的 claude.exe 或 claude.cmd
+// 不呼叫任何 .ps1，Windows 10／11 預設的執行原則不會擋；結束代碼是空的一律當失敗
+// 腳本經標準輸入送給 PowerShell，中文系統可能用 Big5 讀而變亂碼，所以腳本裡不放中文：找不到程式時回傳 找不到Claude代碼，由面板顯示中文
+// shortcut: 只支援 Windows（靠 powershell.exe），和額度查詢相同
+const 找不到Claude代碼 = 9
+const 面板更新腳本 = [
+  "$env:Path = [Environment]::GetEnvironmentVariable('Path','User') + ';' + [Environment]::GetEnvironmentVariable('Path','Machine')",
+  '$claude = (Get-Process -Id $env:CLAUDE_PID -ErrorAction SilentlyContinue).Path',
+  "if (-not $claude -or [IO.Path]::GetFileName($claude) -ne 'claude.exe') { $claude = (Get-Command claude.exe, claude.cmd -ErrorAction SilentlyContinue | Select-Object -First 1).Source }",
+  `if (-not $claude) { exit ${找不到Claude代碼} }`,
+  '& $claude plugin marketplace update local-mods',
+  'if ($LASTEXITCODE -ne 0) { exit 1 }',
+  '& $claude plugin update cli-panel@local-mods',
+  'if ($null -eq $LASTEXITCODE) { exit 1 }',
+  'exit $LASTEXITCODE',
+  '',
+].join('\r\n')
+
+// 面板的「更新」按鈕：本機 git 資料夾先 git pull，再用 claude plugin update 更新（從 GitHub 安裝的只有這一步）
+// mod 不能自己重新載入，更新完請使用者執行 /reload-plugins
+async function 更新面板($: EngineInterface): Promise<void> {
+  if ((await read($, 面板版本)).isUpdating) return
+  await update($, 面板版本, 舊 => ({ ...舊, isUpdating: true }))
+  try {
+    // 指令的錯誤訊息很長，只留最後幾行
+    const 錯誤摘要 = (結果: { exitCode: number; stdout: string; stderr: string }, 名稱: string) =>
+      (結果.stderr.trim() || 結果.stdout.trim()).split(/\r?\n/).slice(-3).join(' ') || `${名稱} 結束代碼 ${結果.exitCode}`
+
+    if ((await read($, 面板版本)).isGit) {
+      const 拉取 = await $.process.run(['git', '-C', $.plugin.root, 'pull', '--ff-only'], { timeoutMs: 120000 })
+      if (拉取.exitCode !== 0) {
+        await $.ui.toast(`cli-panel 沒有更新成功：${錯誤摘要(拉取, 'git')}`)
+        return
+      }
+    }
+
+    // CLAUDE_PID 等變數 $.process.run 不會自動帶，要從 hookEnv 拿
+    const 結果 = await $.process.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', '-'], {
+      stdin: 面板更新腳本,
+      env: await $.process.hookEnv(),
+      timeoutMs: 300000,
+    })
+    if (結果.exitCode === 找不到Claude代碼) {
+      await $.ui.toast('cli-panel 沒有更新成功：找不到 claude 程式，請在終端機執行 claude plugin update cli-panel@local-mods')
+      return
+    }
+    if (結果.exitCode !== 0) {
+      await $.ui.toast(`cli-panel 沒有更新成功：${錯誤摘要(結果, 'claude plugin update')}`)
+      return
+    }
+
+    // 從 GitHub 安裝的，新版放在另一個資料夾，重新載入前讀不到新的 plugin.json，直接顯示成 GitHub 上的版本
+    await update($, 面板版本, 舊 => ({ ...舊, version: 舊.latestVersion || 舊.version }))
+    await $.ui.toast(`cli-panel 已更新到 ${(await read($, 面板版本)).version}，執行 /reload-plugins 或開新對話後套用`)
+  } catch (錯誤) {
+    await $.ui.toast(`cli-panel 沒有更新成功：${錯誤 instanceof Error ? 錯誤.message : String(錯誤)}`)
+  } finally {
+    await update($, 面板版本, 舊 => ({ ...舊, isUpdating: false }))
+  }
+}
+
 // ===== agy（Antigravity CLI）=====
 
 // agy usage 每列以 Tab 分隔：模型群組、額度種類、剩餘百分比、重置時間
@@ -1296,7 +1391,7 @@ async function 全部重讀($: EngineInterface): Promise<void> {
   agy已讀取 = true
   await update($, 更新中, () => true)
   try {
-    await Promise.all([輪詢($, true), 檢查agy工作($), 讀取agy狀態($), 讀取agy模型清單($), 讀取agy標題($)])
+    await Promise.all([輪詢($, true), 檢查agy工作($), 讀取agy狀態($), 讀取agy模型清單($), 讀取agy標題($), 讀取面板版本($)])
   } finally {
     重讀中 = false
     await update($, 更新中, () => false)
@@ -1515,6 +1610,7 @@ export const register: Register = on => {
     const 正在更新 = await read($, 更新中)
     const 目前實況 = await read($, 實況)
     const 正在更新Codex = await read($, 更新Codex中)
+    const 自己 = await read($, 面板版本)
 
     // 沒開過狀態列就直接開面板時，第一次畫面板才全部重讀一次；讀完寫入狀態，面板會跟著重畫
     // 放進計時器：全部重讀一開始就寫入「更新中…」，畫面繪製當下不能寫狀態
@@ -1931,9 +2027,21 @@ export const register: Register = on => {
     // 開著的只顯示有安裝的那幾家，每家一張圓角卡片；關掉的顯示帶開關的小卡片
     return (
       <Box flexDirection="column" gap="md">
-        {/* 最上方一列：右邊是重新整理按鈕（使用者選的 P1 設計）；左邊只在重讀期間顯示「更新中…」，更新時間寫在各卡片的額度下方 */}
+        {/* 最上方一列：右邊是重新整理按鈕（使用者選的 P1 設計）；左邊是 cli-panel 版本，有新版時旁邊放更新按鈕，重讀期間改顯示「更新中…」 */}
         <Box flexDirection="row" alignItems="center" justifyContent="space-between">
-          <Text dimColor size="caption">{正在更新 ? '更新中…' : ''}</Text>
+          {正在更新 || 自己.isUpdating ? (
+            <Text dimColor size="caption">更新中…</Text>
+          ) : (
+            <Box flexDirection="row" alignItems="center" flexWrap="wrap" gap="sm">
+              <Text dimColor size="caption">
+                {自己.version === '' ? '' : `cli-panel ${自己.version}`}
+                {有新版(自己.version, 自己.latestVersion) ? ` · 有新版 ${自己.latestVersion}` : ''}
+              </Text>
+              {有新版(自己.version, 自己.latestVersion) && (
+                <Button key="panel-update" label={`更新到 ${自己.latestVersion}`} onPress={() => void 更新面板($)} />
+              )}
+            </Box>
+          )}
           <Button key="pane-refresh" label="重新整理" plain dimColor onPress={() => void 全部重讀($)}>
             <Text size="caption">↻ 重新整理</Text>
           </Button>

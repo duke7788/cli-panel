@@ -106,6 +106,7 @@ test('面板畫出 Codex 與 agy 卡片、額度，選單會寫回設定檔', as
     if (e.path.endsWith('config.toml')) return { value: Codex設定 }
     if (e.path.endsWith('models_cache.json')) return { value: 模型快取 }
     if (e.path.endsWith('settings.json')) return { value: agy設定 }
+    if (e.path.endsWith('plugin.json')) return { value: '{"name":"cli-panel","version":"0.13.0"}' }
     紀錄讀取次數++
     return { value: 紀錄 }
   })
@@ -904,7 +905,9 @@ test('版本：Codex 有新版時顯示更新按鈕，按下用 npm 更新後顯
     return { value: undefined }
   })
   const 時鐘 = mock.clock(on, { now: 現在 })
-  on('fs.exists', () => ({ value: true }))
+  // cli-panel 從 GitHub 安裝（公司電腦的情況）：外掛資料夾不是 git 資料夾
+  on('fs.exists', (_, e) => ({ value: !e.path.endsWith('.git') }))
+  on('process.hookEnv', () => ({ value: { CLAUDE_PID: '1234' } }))
   const 路徑 = (原始: string) => 原始.replace(/\\/g, '/')
   // 閒置：紀錄裡沒有開始標記
   const 閒置紀錄 = '{"timestamp":"2026-12-07T08:00:00.000Z","type":"event_msg","payload":{"type":"token_count"}}'
@@ -922,17 +925,31 @@ test('版本：Codex 有新版時顯示更新按鈕，按下用 npm 更新後顯
     if (e.path.endsWith('config.toml')) return { value: 設定 }
     if (e.path.endsWith('models_cache.json')) return { value: 模型快取 }
     if (e.path.endsWith('package.json')) return { value: `{"name":"@openai/codex","version":"${已安裝}"}` }
+    if (e.path.endsWith('plugin.json')) return { value: `{"name":"cli-panel","version":"${面板已安裝}"}` }
     if (e.path.endsWith('settings.json')) return { value: '{"model":"Gemini 4 Neon (High)"}' }
     return { value: 閒置紀錄 }
   })
   const 查詢網址: string[] = []
   on('http.fetch', (_, e) => {
     查詢網址.push(e.url)
+    if (e.url.includes('github')) return { value: { status: 200, ok: true, headers: {}, text: '{"name":"cli-panel","version":"0.13.0"}' } }
     return { value: { status: 200, ok: true, headers: {}, text: '{"name":"@openai/codex","version":"0.175.0"}' } }
   })
+  // cli-panel 自己：新版裝在另一個資料夾，重新載入前 plugin.json 還是舊版
+  const 面板已安裝 = '0.12.3'
+  const git指令: string[][] = []
+  const 外掛更新: { 腳本: string; 環境: Record<string, string> }[] = []
   const 更新腳本: string[] = []
   on('process.run', (_, e) => {
+    if (e.argv[0] === 'git') {
+      git指令.push([...e.argv])
+      return { value: { exitCode: 0, stdout: 'Fast-forward', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
     const 輸入 = String(e.init?.stdin ?? '')
+    if (e.argv[0] === 'powershell.exe' && 輸入.includes('plugin update cli-panel@local-mods')) {
+      外掛更新.push({ 腳本: 輸入, 環境: { ...(e.init?.env ?? {}) } })
+      return { value: { exitCode: 0, stdout: 'updated', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
     if (e.argv[0] === 'powershell.exe' && 輸入.includes('npm.cmd install')) {
       更新腳本.push(輸入)
       已安裝 = '0.175.0'
@@ -983,4 +1000,29 @@ test('版本：Codex 有新版時顯示更新按鈕，按下用 npm 更新後顯
   expect(畫面.文字).toContain('版本 0.175.0')
   expect(畫面.文字).toContain(' · 已是最新')
   expect(畫面.按鈕.includes('codex-update')).toBe(false)
+
+  // cli-panel 自己：最上方左邊顯示版本，GitHub 有新版時出現更新按鈕
+  expect(查詢網址).toContain('https://raw.githubusercontent.com/duke7788/cli-panel/main/.claude-plugin/plugin.json')
+  expect(畫面.文字).toContain('cli-panel 0.12.3')
+  expect(畫面.文字).toContain(' · 有新版 0.13.0')
+  expect(畫面.按鈕).toContain('panel-update')
+
+  // 按更新：不是 git 資料夾就不跑 git，用目前的 Claude 程式（CLAUDE_PID）更新 marketplace 與外掛，完成後提示要 /reload-plugins，按鈕消失
+  const 面板ui = await $.ui.mount({ ...面板, surface: 'desktop' })
+  await 面板ui.press({ key: 'panel-update' })
+  await 時鐘.settle()
+  await 面板ui.unmount()
+  expect(git指令).toHaveLength(0)
+  expect(外掛更新).toHaveLength(1)
+  expect(外掛更新[0].環境.CLAUDE_PID).toBe('1234')
+  expect(外掛更新[0].腳本).toContain('Get-Process -Id $env:CLAUDE_PID')
+  expect(外掛更新[0].腳本).toContain('& $claude plugin marketplace update local-mods')
+  expect(外掛更新[0].腳本).toContain('if ($null -eq $LASTEXITCODE) { exit 1 }')
+  expect(外掛更新[0].腳本.includes('.ps1')).toBe(false)
+  // 腳本經標準輸入送給 PowerShell，中文系統可能用 Big5 讀，腳本裡不能有中文
+  expect(/[　-鿿＀-￯]/.test(外掛更新[0].腳本)).toBe(false)
+  expect(提示).toContain('cli-panel 已更新到 0.13.0，執行 /reload-plugins 或開新對話後套用')
+  畫面 = await 看面板()
+  expect(畫面.文字).toContain('cli-panel 0.13.0')
+  expect(畫面.按鈕.includes('panel-update')).toBe(false)
 })

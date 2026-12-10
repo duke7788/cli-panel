@@ -90,6 +90,18 @@ export type LiveStatus = {
   agyReplies: number
 }
 
+// cli-panel 自己的版本，顯示在側邊面板最上方左邊
+export type PanelVersion = {
+  // 本機 .claude-plugin/plugin.json 的版本
+  version: string
+  // GitHub 上 main 分支的版本；打開狀態列、按重新整理時查，查不到是空字串
+  latestVersion: string
+  // 外掛資料夾是 git 資料夾（本機開發用）時，更新前先 git pull；從 GitHub 安裝的只跑 claude plugin update
+  isGit: boolean
+  // 正在 git pull
+  isUpdating: boolean
+}
+
 // 側邊面板的使用開關；關掉的那一家不檢查、不讀檔、不跑程式，HUD 也不顯示。另存一份在 $.store，下次對話沿用
 export type EnabledTools = { codex: boolean; agy: boolean }
 
@@ -106,6 +118,7 @@ declare module 'claude-code' {
       taskRecord: TaskRecord | null
       // 正在用 npm 更新 Codex，面板顯示「更新中…」、不再顯示更新按鈕
       isUpdatingCodex: boolean
+      panelVersion: PanelVersion
     }
   }
 }
