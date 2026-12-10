@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import type { AgySnapshot, CodexSnapshot } from '../types'
 import { 經過時間文字 } from './elapsed'
-import { Codex顯示名稱, 左側段落們, 拆解agy模型, 挑選agy標籤, 改寫頂層設定, 解析agy紀錄, 解析agy對話標題, 解析agy額度, 找出交辦內容, 解析Codex額度回應, 解析紀錄尾段, 讀取頂層設定, AGY圖示資料, GPT圖示資料, 單一圖示圖 } from './register'
+import { Codex顯示名稱, 左側段落們, 拆解agy模型, 挑選agy標籤, 改寫頂層設定, 有新版, 解析agy紀錄, 解析agy對話標題, 解析agy額度, 找出交辦內容, 解析Codex額度回應, 解析紀錄尾段, 讀取頂層設定, AGY圖示資料, GPT圖示資料, 單一圖示圖 } from './register'
 
 const 設定 = [
   'model = "gpt-6.2-sol"',
@@ -117,6 +117,8 @@ const Codex基本: CodexSnapshot = {
   isFast: false,
   models: [],
   recentTasks: [],
+  version: '',
+  latestVersion: '',
   error: null,
 }
 const agy基本: AgySnapshot = {
@@ -136,6 +138,7 @@ const agy基本: AgySnapshot = {
   executor: '',
   defaultModel: '',
   recentTasks: [],
+  version: '',
   error: null,
 }
 const 五小時黃 = 'stroke="#EF9F27"'
@@ -289,4 +292,15 @@ test('工作中的大概進度：Codex 取最新一則進度說明的第一行�
   const 摘要 = 解析agy紀錄(agy紀錄)
   expect(摘要.回應次數).toBe(2)
   expect(摘要.對話編號).toBe('11111111-2222-4333-8444-555555555555')
+})
+
+test('有新版：比對主、次、修三段數字，讀不到或看不懂就當作沒有', async () => {
+  expect(有新版('0.174.0', '0.175.0')).toBe(true)
+  expect(有新版('0.174.0', '0.174.0')).toBe(false)
+  expect(有新版('0.175.0', '0.174.9')).toBe(false)
+  expect(有新版('0.9.0', '0.10.0')).toBe(true)
+  expect(有新版('1.0.0-beta', '1.0.1')).toBe(true)
+  expect(有新版('', '0.175.0')).toBe(false)
+  expect(有新版('0.174.0', '')).toBe(false)
+  expect(有新版('abc', '0.175.0')).toBe(false)
 })

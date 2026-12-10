@@ -30,6 +30,10 @@ export type CodexSnapshot = {
   models: ModelOption[]
   // 最近 5 個任務，新的在前
   recentTasks: RecentTask[]
+  // 已安裝的版本（npm 全域安裝的 @openai/codex）；不是用 npm 裝的讀不到，是空字串
+  version: string
+  // npm 上的最新版本；打開狀態列、按重新整理時查，查不到是空字串
+  latestVersion: string
   error: string | null
 }
 
@@ -57,6 +61,8 @@ export type AgySnapshot = {
   defaultModel: string
   // 最近 5 次 agy -p，新的在前
   recentTasks: RecentTask[]
+  // agy --version 的版本；agy 會自己在背景更新，面板只顯示
+  version: string
   error: string | null
 }
 
@@ -98,6 +104,8 @@ declare module 'claude-code' {
       isRefreshing: boolean
       liveStatus: LiveStatus
       taskRecord: TaskRecord | null
+      // 正在用 npm 更新 Codex，面板顯示「更新中…」、不再顯示更新按鈕
+      isUpdatingCodex: boolean
     }
   }
 }

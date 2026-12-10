@@ -145,8 +145,8 @@ test('面板畫出 Codex 與 agy 卡片、額度，選單會寫回設定檔', as
   // 叫出橫列後馬上讀一次 agy 額度與模型清單
   await $.command.run({ command: 'cli-panel', args: '' } as never)
   await 時鐘.settle()
-  // usage、models 與 conversations list（近期任務的標題）同時啟動，先後不固定，排序後比對
-  expect(agy指令紀錄.map(指令 => 指令[1]).sort()).toEqual(['conversations', 'models', 'usage'])
+  // usage、models（接著 --version）與 conversations list（近期任務的標題）同時啟動，先後不固定，排序後比對
+  expect(agy指令紀錄.map(指令 => 指令[1]).sort()).toEqual(['--version', 'conversations', 'models', 'usage'])
 
   // Codex 在工作：每秒檢查一次，但紀錄檔大小與修改時間沒變，就沿用上次結果不重讀
   await 時鐘.advance(3000)
@@ -181,10 +181,10 @@ test('面板畫出 Codex 與 agy 卡片、額度，選單會寫回設定檔', as
   expect(計時).toContain(`"開始時間":${Date.parse('2026-12-07T08:57:00.000Z')}`)
   expect(JSON.stringify(await 橫列.findAll({ type: 'Text' }))).toContain('Gemini 4 Hydrogen')
 
-  // 按 ↻ 重新整理：重讀 agy 額度、模型清單與近期任務的標題
+  // 按 ↻ 重新整理：重讀 agy 額度、模型清單、版本與近期任務的標題
   await 橫列.press({ key: 'cli-refresh' })
   await 時鐘.settle()
-  expect(agy指令紀錄.length).toBe(打開時的agy指令數 + 3)
+  expect(agy指令紀錄.length).toBe(打開時的agy指令數 + 4)
 
   await 橫列.press({ key: 'cli-settings' })
   expect(開啟紀錄).toEqual(['cli-panel'])
@@ -891,4 +891,92 @@ test('模型清單讀不到：設定檔的模型與額度照樣顯示，錯誤�
   const ui = await $.ui.mount({ ...面板, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: /讀取失敗：讀不到模型清單/ })).toBeDefined()
   await ui.unmount()
+})
+
+test('版本：Codex 有新版時顯示更新按鈕，按下用 npm 更新後顯示已是最新；agy 只顯示版本', async ($, on) => {
+  on('command.register', () => ({ value: { command: 'cli-panel' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('env.get', (_, e) => {
+    if (e.name === 'USERPROFILE') return { value: 'C:\\Users\\t' }
+    if (e.name === 'APPDATA') return { value: 'C:\\Users\\t\\AppData\\Roaming' }
+    return { value: undefined }
+  })
+  const 時鐘 = mock.clock(on, { now: 現在 })
+  on('fs.exists', () => ({ value: true }))
+  const 路徑 = (原始: string) => 原始.replace(/\\/g, '/')
+  // 閒置：紀錄裡沒有開始標記
+  const 閒置紀錄 = '{"timestamp":"2026-12-07T08:00:00.000Z","type":"event_msg","payload":{"type":"token_count"}}'
+  on('fs.list', (_, e) => {
+    if (路徑(e.path) === `${家}/sessions`) return { value: [{ name: '2026', kind: 'dir', size: 0, mtimeMs: 0 }] as FsEntry[] }
+    if (路徑(e.path) === `${家}/sessions/2026`) return { value: [{ name: '12', kind: 'dir', size: 0, mtimeMs: 0 }] as FsEntry[] }
+    if (路徑(e.path) === `${家}/sessions/2026/12`) return { value: [{ name: '07', kind: 'dir', size: 0, mtimeMs: 0 }] as FsEntry[] }
+    return { value: [{ name: 'rollout-old.jsonl', kind: 'file', size: 閒置紀錄.length, mtimeMs: 現在 - 1000 }] as FsEntry[] }
+  })
+  // npm 更新成功後，package.json 的版本變成新版
+  let 已安裝 = '0.174.0'
+  const 讀過的路徑: string[] = []
+  on('fs.read', (_, e) => {
+    讀過的路徑.push(路徑(e.path))
+    if (e.path.endsWith('config.toml')) return { value: 設定 }
+    if (e.path.endsWith('models_cache.json')) return { value: 模型快取 }
+    if (e.path.endsWith('package.json')) return { value: `{"name":"@openai/codex","version":"${已安裝}"}` }
+    if (e.path.endsWith('settings.json')) return { value: '{"model":"Gemini 4 Neon (High)"}' }
+    return { value: 閒置紀錄 }
+  })
+  const 查詢網址: string[] = []
+  on('http.fetch', (_, e) => {
+    查詢網址.push(e.url)
+    return { value: { status: 200, ok: true, headers: {}, text: '{"name":"@openai/codex","version":"0.175.0"}' } }
+  })
+  const 更新腳本: string[] = []
+  on('process.run', (_, e) => {
+    const 輸入 = String(e.init?.stdin ?? '')
+    if (e.argv[0] === 'powershell.exe' && 輸入.includes('npm install')) {
+      更新腳本.push(輸入)
+      已安裝 = '0.175.0'
+      return { value: { exitCode: 0, stdout: 'changed 1 package', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
+    if (e.argv[0] === 'powershell.exe') return Codex額度回應(33)
+    let 輸出 = agy額度輸出
+    if (e.argv[1] === 'models') 輸出 = agy模型輸出
+    if (e.argv[1] === '--version') 輸出 = '1.5.28\r\n'
+    return { value: { exitCode: 0, stdout: 輸出, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  const 提示: string[] = []
+  on('ui.toast', (_, e) => {
+    提示.push(String((e as { text?: string }).text ?? ''))
+    return { value: undefined }
+  })
+  const 看面板 = async () => {
+    const ui = await $.ui.mount({ ...面板, surface: 'desktop' })
+    const 文字 = JSON.stringify(await ui.findAll({ type: 'Text' }))
+    const 按鈕 = JSON.stringify(await ui.findAll({ type: 'Button' }))
+    await ui.unmount()
+    return { 文字, 按鈕 }
+  }
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.command.run({ command: 'cli-panel', args: '' } as never)
+  await 時鐘.settle()
+  // 版本從 npm 安裝資料夾讀，最新版向 npm 註冊表查
+  expect(讀過的路徑).toContain('C:/Users/t/AppData/Roaming/npm/node_modules/@openai/codex/package.json')
+  expect(查詢網址).toContain('https://registry.npmjs.org/@openai/codex/latest')
+  let 畫面 = await 看面板()
+  expect(畫面.文字).toContain('版本 0.174.0')
+  expect(畫面.文字).toContain(' · 有新版 0.175.0')
+  expect(畫面.按鈕).toContain('codex-update')
+  expect(畫面.文字).toContain('版本 1.5.28 · 會自動在背景更新')
+
+  // 按更新：跑 npm install -g @openai/codex@latest，完成後重讀版本
+  const ui = await $.ui.mount({ ...面板, surface: 'desktop' })
+  await ui.press({ key: 'codex-update' })
+  await 時鐘.settle()
+  await ui.unmount()
+  expect(更新腳本).toHaveLength(1)
+  expect(更新腳本[0]).toContain('npm install -g @openai/codex@latest')
+  expect(提示).toContain('Codex 已更新到 0.175.0')
+  畫面 = await 看面板()
+  expect(畫面.文字).toContain('版本 0.175.0')
+  expect(畫面.文字).toContain(' · 已是最新')
+  expect(畫面.按鈕.includes('codex-update')).toBe(false)
 })

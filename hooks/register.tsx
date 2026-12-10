@@ -21,12 +21,17 @@ const 初始快照: CodexSnapshot = {
   isFast: false,
   models: [],
   recentTasks: [],
+  version: '',
+  latestVersion: '',
   error: null,
 }
 // 欄位變動時換 shape 標籤，舊版存下的值會被當成初始值
 const 快照 = atom({ plugin: 'cli-panel', key: 'snapshot' } as const, 初始快照, {
-  shape: 'snapshot-6',
+  shape: 'snapshot-7',
 })
+
+// 正在用 npm 更新 Codex
+const 更新Codex中 = atom({ plugin: 'cli-panel', key: 'isUpdatingCodex' } as const, false)
 
 // 工作中的簡要實況：Codex 最新進度說明、agy 已回應次數；另放一份，HUD 不讀它，有新進度時 HUD 才不會重畫
 const 實況 = atom({ plugin: 'cli-panel', key: 'liveStatus' } as const, { codexMessage: '', agyReplies: 0 } as LiveStatus)
@@ -58,10 +63,11 @@ const 初始agy快照: AgySnapshot = {
   executor: '',
   defaultModel: '',
   recentTasks: [],
+  version: '',
   error: null,
 }
 // 欄位變動時換 shape 標籤，舊版存下的值會被當成初始值
-const agy快照 = atom({ plugin: 'cli-panel', key: 'agySnapshot' } as const, 初始agy快照, { shape: 'agy-8' })
+const agy快照 = atom({ plugin: 'cli-panel', key: 'agySnapshot' } as const, 初始agy快照, { shape: 'agy-9' })
 // ===== 輸入框上方橫列的 HUD：GPT 與 AGY 兩個 LOGO，外圈顯示額度 =====
 
 // 橫列、面板、文字版一律顯示剩餘額度
@@ -538,6 +544,10 @@ async function 輪詢($: EngineInterface, 完整: boolean, 查額度 = 完整): 
       }
     }
 
+    // 已安裝的版本：讀 npm 全域安裝資料夾裡的 package.json，不用另外跑程式；不是用 npm 裝的讀不到，面板就不顯示更新
+    let 安裝版本: string | null = null
+    if (完整) 安裝版本 = await 讀取Codex版本($)
+
     // 對話紀錄：找最近兩天資料夾裡最新的幾個 rollout 檔
     // shortcut: 只看最新一年、最新一個月的最後兩天，跨月午夜前後幾分鐘可能漏看
     const 候選檔案: { 路徑: string; 修改時間: number; 大小: number }[] = []
@@ -675,6 +685,18 @@ async function 輪詢($: EngineInterface, 完整: boolean, 查額度 = 完整): 
       }
     }
 
+    // npm 上的最新版本：和額度一起查（打開狀態列、按重新整理、任務結束時）；查不到沿用上次的，不提示
+    let 最新版本: string | null = null
+    if (查額度) {
+      try {
+        const 回應 = await $.http.fetch('https://registry.npmjs.org/@openai/codex/latest', { timeoutMs: 10000 })
+        const 版本 = 回應.ok ? JSON.parse(回應.text).version : null
+        if (typeof 版本 === 'string') 最新版本 = 版本
+      } catch {
+        // 斷網或 npm 沒回應，下次再查
+      }
+    }
+
     // 先算出新狀態，和目前的比對，內容變了才寫入
     const 舊 = await read($, 快照)
     const 新: CodexSnapshot = {
@@ -690,6 +712,8 @@ async function 輪詢($: EngineInterface, 完整: boolean, 查額度 = 完整): 
       isFast: 設定 ? 設定.快速模式 : 舊.isFast,
       models: 模型清單 ?? 舊.models,
       recentTasks: 近期任務,
+      version: 安裝版本 ?? 舊.version,
+      latestVersion: 最新版本 ?? 舊.latestVersion,
       // 錯誤只在完整重讀時更新；平常只看紀錄檔的檢查不清掉它，訊息才看得到
       error: 完整 ? 讀取錯誤 : 舊.error,
     }
@@ -732,6 +756,75 @@ async function 寫入設定($: EngineInterface, 變更: { 鍵: string; 值: stri
   }
   // 重讀設定檔，狀態列與選單才會換成新值；不查額度
   await 輪詢($, true, false)
+}
+
+// ===== Codex 版本與更新（npm 全域安裝的 @openai/codex）=====
+
+// 讀 %APPDATA%\npm\node_modules\@openai\codex\package.json 的版本；讀不到（不是用 npm 裝的）回傳空字串
+async function 讀取Codex版本($: EngineInterface): Promise<string> {
+  try {
+    const 漫遊資料夾 = await $.env.get('APPDATA')
+    if (!漫遊資料夾) return ''
+    const 路徑 = `${漫遊資料夾.replace(/\\/g, '/')}/npm/node_modules/@openai/codex/package.json`
+    if (!(await $.fs.exists(路徑))) return ''
+    const 版本 = JSON.parse(await $.fs.read(路徑)).version
+    return typeof 版本 === 'string' ? 版本 : ''
+  } catch {
+    return ''
+  }
+}
+
+// 比對「主.次.修」三段數字，最新版比較大才算有新版；任一邊讀不到或看不懂就當作沒有
+export function 有新版(目前: string, 最新: string): boolean {
+  if (!目前 || !最新) return false
+  const 目前各段 = (目前.split('-')[0] ?? '').split('.')
+  const 最新各段 = (最新.split('-')[0] ?? '').split('.')
+  for (let i = 0; i < 3; i++) {
+    const 舊數字 = Number(目前各段[i] ?? 0)
+    const 新數字 = Number(最新各段[i] ?? 0)
+    if (Number.isNaN(舊數字) || Number.isNaN(新數字)) return false
+    if (新數字 > 舊數字) return true
+    if (新數字 < 舊數字) return false
+  }
+  return false
+}
+
+// 桌面版的 PATH 可能是舊的，先重新載入再跑 npm；最後把 npm 的結束代碼傳回來
+// shortcut: 只支援 Windows（靠 powershell.exe），和額度查詢相同
+const Codex更新腳本 = [
+  "$env:Path = [Environment]::GetEnvironmentVariable('Path','User') + ';' + [Environment]::GetEnvironmentVariable('Path','Machine')",
+  'npm install -g @openai/codex@latest',
+  'exit $LASTEXITCODE',
+  '',
+].join('\r\n')
+
+// 面板的「更新」按鈕：Codex 工作中不更新（Windows 上檔案被占用會更新失敗，也會打斷任務）
+async function 更新Codex($: EngineInterface): Promise<void> {
+  if (await read($, 更新Codex中)) return
+  if ((await read($, 快照)).isWorking) {
+    await $.ui.toast('Codex 正在工作，等任務結束再更新')
+    return
+  }
+  await update($, 更新Codex中, () => true)
+  try {
+    const 結果 = await $.process.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', '-'], {
+      stdin: Codex更新腳本,
+      timeoutMs: 300000,
+    })
+    if (結果.exitCode !== 0) {
+      // npm 的錯誤訊息很長，只留最後幾行
+      const 訊息 = (結果.stderr.trim() || 結果.stdout.trim()).split(/\r?\n/).slice(-3).join(' ')
+      await $.ui.toast(`Codex 沒有更新成功：${訊息 || `npm 結束代碼 ${結果.exitCode}`}`)
+    } else {
+      // 重讀版本與設定；不查額度
+      await 輪詢($, true, false)
+      await $.ui.toast(`Codex 已更新到 ${(await read($, 快照)).version}`)
+    }
+  } catch (錯誤) {
+    await $.ui.toast(`Codex 沒有更新成功：${錯誤 instanceof Error ? 錯誤.message : String(錯誤)}`)
+  } finally {
+    await update($, 更新Codex中, () => false)
+  }
 }
 
 // ===== agy（Antigravity CLI）=====
@@ -851,6 +944,11 @@ async function 讀取agy模型清單($: EngineInterface): Promise<void> {
     }
     if (!清單.length) throw new Error('看不懂 agy models 的輸出')
     await update($, agy快照, 舊 => (JSON.stringify(舊.models) === JSON.stringify(清單) ? 舊 : { ...舊, models: 清單 }))
+
+    // 版本：agy --version 只印一行版本號（約 0.3 秒）；agy 會自己在背景更新，這裡只顯示
+    const 版本結果 = await $.process.run([執行檔, '--version'], { timeoutMs: 30000 })
+    const 版本 = 版本結果.exitCode === 0 ? (版本結果.stdout.trim().split(/\r?\n/)[0] ?? '').trim() : ''
+    if (/^\d+(\.\d+)+/.test(版本)) await update($, agy快照, 舊 => (舊.version === 版本 ? 舊 : { ...舊, version: 版本 }))
   } catch (錯誤) {
     const 訊息 = 錯誤 instanceof Error ? 錯誤.message : String(錯誤)
     await update($, agy快照, 舊 => (舊.error === 訊息 ? 舊 : { ...舊, error: 訊息 }))
@@ -1413,6 +1511,7 @@ export const register: Register = on => {
     const 開關 = await read($, 啟用)
     const 正在更新 = await read($, 更新中)
     const 目前實況 = await read($, 實況)
+    const 正在更新Codex = await read($, 更新Codex中)
 
     // 沒開過狀態列就直接開面板時，第一次畫面板才全部重讀一次；讀完寫入狀態，面板會跟著重畫
     // 放進計時器：全部重讀一開始就寫入「更新中…」，畫面繪製當下不能寫狀態
@@ -1622,6 +1721,23 @@ export const register: Register = on => {
           }}
         />
         <Text dimColor size="caption">變更寫入 ~/.codex/config.toml，Codex 開新對話才會套用</Text>
+        {/* 版本：有新版時旁邊放更新按鈕；工作中不給按（檔案被占用會失敗），更新期間顯示更新中 */}
+        {狀態.version !== '' && (
+          <Box key="codex-version" flexDirection="row" alignItems="center" flexWrap="wrap" gap="sm">
+            <Text dimColor size="caption">
+              {`版本 ${狀態.version}`}
+              {有新版(狀態.version, 狀態.latestVersion) ? ` · 有新版 ${狀態.latestVersion}` : 狀態.latestVersion ? ' · 已是最新' : ''}
+            </Text>
+            {有新版(狀態.version, 狀態.latestVersion) &&
+              (正在更新Codex ? (
+                <Text dimColor size="caption">更新中…</Text>
+              ) : 狀態.isWorking ? (
+                <Text dimColor size="caption">（任務結束後才能更新）</Text>
+              ) : (
+                <Button key="codex-update" label={`更新到 ${狀態.latestVersion}`} onPress={() => void 更新Codex($)} />
+              ))}
+          </Box>
+        )}
         {近期任務清單('codex', 狀態.recentTasks, Codex進度)}
         {狀態.error !== null && <Text color="red">讀取失敗：{狀態.error}</Text>}
       </Box>
@@ -1773,6 +1889,7 @@ export const register: Register = on => {
           </Box>
         )}
         <Text dimColor size="caption">變更寫入 ~/.gemini/antigravity-cli/settings.json，Antigravity 下次執行就會套用</Text>
+        {agy.version !== '' && <Text key="agy-version" dimColor size="caption">{`版本 ${agy.version} · 會自動在背景更新`}</Text>}
         {近期任務清單('agy', agy.recentTasks, agy進度)}
         {agy.error !== null && <Text color="red">讀取失敗：{agy.error}</Text>}
       </Box>
