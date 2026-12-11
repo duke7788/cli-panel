@@ -525,6 +525,17 @@ const 紀錄快取 = new Map<string, { 大小: number; 修改時間: number; 摘
 const 子代理快取 = new Map<string, boolean>()
 // 近期任務的交辦內容：每個紀錄檔只讀一次檔頭
 const 交辦內容快取 = new Map<string, string>()
+// 上次查 Codex 主程式還在不在的結果：tasklist 約 0.4 秒，工作中每秒輪詢時最多 5 秒問一次
+let 行程檢查: { 時間: number; 還在: boolean } | null = null
+
+// tasklist /FO CSV /NH 的輸出裡有沒有 Codex 主程式 codex.exe
+// codex-windows-sandbox-service.exe、codex-command-runner-*.exe 是常駐的，不代表有任務在跑
+export function 有Codex行程(輸出: string): boolean {
+  for (const 行 of 輸出.split(/\r?\n/)) {
+    if (行.toLowerCase().startsWith('"codex.exe",')) return true
+  }
+  return false
+}
 
 // 重置時間已過的額度當成已恢復：兩家都要下次查額度才知道新數字，先在畫面上顯示恢復
 function 套用重置<T extends { resetsAt: number | null }>(額度們: T[], 現在: number, 恢復: (額度: T) => T): T[] {
@@ -698,6 +709,30 @@ async function 輪詢($: EngineInterface, 完整: boolean, 查額度 = 完整): 
         if (摘要.開始時間 !== null && (開始時間 === null || 摘要.開始時間 > 開始時間)) {
           開始時間 = 摘要.開始時間
           最新說明 = 摘要.最新說明 ?? ''
+        }
+      }
+    }
+
+    // 紀錄說還在工作，但系統裡已經沒有 Codex 主程式：任務被中途停止、來不及寫結束標記，直接算已停止，不用等 30 分鐘
+    // shortcut: 只支援 Windows（靠 tasklist），要支援 macOS／Linux 時改用 ps
+    if (工作中) {
+      if (行程檢查 === null || 現在 - 行程檢查.時間 >= 5000) {
+        // 查不到行程清單就當成還在，維持原本只看紀錄檔的判斷
+        let 還在 = true
+        try {
+          const 結果 = await $.process.run(['tasklist', '/FO', 'CSV', '/NH'], { timeoutMs: 10000 })
+          if (結果.exitCode === 0 && 結果.stdout.trim()) 還在 = 有Codex行程(結果.stdout)
+        } catch {
+          // tasklist 跑不起來，下次再問
+        }
+        行程檢查 = { 時間: 現在, 還在 }
+      }
+      if (!行程檢查.還在) {
+        工作中 = false
+        開始時間 = null
+        最新說明 = ''
+        for (const 任務 of 近期任務) {
+          if (任務.status === 'working') 任務.status = 'stopped'
         }
       }
     }

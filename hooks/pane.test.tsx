@@ -18,6 +18,16 @@ const 紀錄 = [
 ].join('\n')
 
 // powershell 查 codex app-server 額度時印出的回應行
+// tasklist 的回應：系統裡有沒有 Codex 主程式 codex.exe（工作中時用它確認任務不是被中途停止）
+const 行程清單回應 = (有主程式: boolean) => ({
+  value: {
+    exitCode: 0,
+    stdout: '"System Idle Process","0","Services","0","8 K"\r\n' + (有主程式 ? '"codex.exe","9001","Console","1","90,000 K"\r\n' : ''),
+    stderr: '',
+    isStdoutTruncated: false,
+    isStderrTruncated: false,
+  },
+})
 const Codex額度回應 = (已用: number, 分鐘 = 10080, 重置秒 = 1796891397) => ({
   value: {
     exitCode: 0,
@@ -87,6 +97,7 @@ test('面板畫出 Codex 與 agy 卡片、額度，選單會寫回設定檔', as
   const agy指令紀錄: string[][] = []
   on('process.run', (_, e) => {
     if (e.argv[0] === 'powershell.exe') return Codex額度回應(33)
+    if (e.argv[0] === 'tasklist') return 行程清單回應(true)
     agy指令紀錄.push([...e.argv])
     const 輸出 = e.argv[1] === 'models' ? agy模型輸出 : agy額度輸出
     return { value: { exitCode: 0, stdout: 輸出, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
@@ -667,6 +678,7 @@ test('Codex 長任務：開始標記被擠出尾段、修改時間停在建檔�
   })
   on('process.run', (_, e) => {
     if (e.argv[0] === 'powershell.exe') return Codex額度回應(40, 300, 重置秒)
+    if (e.argv[0] === 'tasklist') return 行程清單回應(true)
     const 輸出 = e.argv[1] === 'models' ? agy模型輸出 : agy額度輸出
     return { value: { exitCode: 0, stdout: 輸出, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
@@ -763,7 +775,8 @@ test('Codex 子代理有回合在跑時，經過時間仍從主任務開始算�
     if (e.path.endsWith('rollout-old.jsonl')) return { value: 舊任務 }
     return { value: e.path.endsWith('rollout-sub.jsonl') ? 子代理 : 主任務 }
   })
-  on('process.run', () => Codex額度回應(33))
+  let 有主程式 = true
+  on('process.run', (_, e) => (e.argv[0] === 'tasklist' ? 行程清單回應(有主程式) : Codex額度回應(33)))
   // 點近期任務時：開啟任務紀錄面板、讀紀錄檔大小
   const 開啟: string[] = []
   on('ui.open', (_, e) => {
@@ -812,6 +825,19 @@ test('Codex 子代理有回合在跑時，經過時間仍從主任務開始算�
   expect(紀錄文字).toContain('修改的檔案（1 個）')
   expect(紀錄文字).toContain('E:/app/login.ts')
   expect(紀錄文字).toContain('共執行 1 個指令')
+
+  // Codex 被中途停止：紀錄檔沒有結束標記，但系統裡已經沒有 codex.exe → 幾秒內變回閒置，近期任務不再轉圈
+  有主程式 = false
+  await 時鐘.advance(6000)
+  const 停止後橫列 = await $.ui.mount({ plugin: 'cli-panel', component: 'AbovePrompt', surface: 'desktop', props: 橫列屬性 })
+  const 停止後文字 = JSON.stringify(await 停止後橫列.findAll({ type: 'Text' })) + JSON.stringify(await 停止後橫列.findAll({ type: 'Client' }))
+  await 停止後橫列.unmount()
+  expect(停止後文字).not.toContain('Codex 工作中')
+  expect(停止後文字).toContain('GPT 6.2 Sol')
+  const 停止後面板 = await $.ui.mount({ ...面板, surface: 'desktop' })
+  const 停止後圖示 = JSON.stringify(await 停止後面板.findAll({ type: 'Svg' }))
+  await 停止後面板.unmount()
+  expect(停止後圖示).not.toContain('animateTransform')
 })
 
 test('Codex 額度向官方查，只採用比官方晚寫入的對話紀錄額度；開新對話時不查，查不到沿用上次', async ($, on) => {

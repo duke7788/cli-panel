@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import type { AgySnapshot, CodexSnapshot } from '../types'
 import { 經過時間文字 } from './elapsed'
-import { Codex顯示名稱, 左側段落們, 拆解agy模型, 挑選agy標籤, 解析協調模型, 改寫頂層設定, 有新版, 解析agy紀錄, 解析agy對話標題, 解析agy額度, 找出交辦內容, 解析Codex額度回應, 解析紀錄尾段, 讀取頂層設定, AGY圖示資料, GPT圖示資料, 單一圖示圖 } from './register'
+import { Codex顯示名稱, 左側段落們, 拆解agy模型, 挑選agy標籤, 解析協調模型, 改寫頂層設定, 有新版, 解析agy紀錄, 解析agy對話標題, 解析agy額度, 找出交辦內容, 解析Codex額度回應, 解析紀錄尾段, 讀取頂層設定, 有Codex行程, AGY圖示資料, GPT圖示資料, 單一圖示圖 } from './register'
 
 const 設定 = [
   'model = "gpt-6.2-sol"',
@@ -55,6 +55,21 @@ test('從紀錄尾段判斷工作中', async () => {
   // 最後一筆的時間，用來取代 Codex 不會更新的檔案修改時間
   expect(工作.最後時間).toBe(Date.parse('2026-12-07T08:00:05.000Z'))
   expect(完成.最後時間).toBe(Date.parse('2026-12-07T08:01:00.000Z'))
+})
+
+test('Codex 主程式還在不在：只認 codex.exe，常駐的 sandbox 服務與指令執行器不算', async () => {
+  // 任務被中途停止後實際留下的行程清單（tasklist /FO CSV /NH）
+  const 只剩常駐 = [
+    '"System Idle Process","0","Services","0","8 K"',
+    '"codex-windows-sandbox-service.exe","25960","Services","0","22,112 K"',
+    '"codex-command-runner-0.174.0-alpha.17.exe","73180","Console","1","1,040 K"',
+    '"node.exe","5120","Console","1","48,000 K"',
+  ].join('\r\n')
+  expect(有Codex行程(只剩常駐)).toBe(false)
+  expect(有Codex行程(只剩常駐 + '\r\n"codex.exe","9001","Console","1","90,000 K"')).toBe(true)
+  // 檔名大小寫不同也認得
+  expect(有Codex行程('"Codex.exe","9001","Console","1","90,000 K"')).toBe(true)
+  expect(有Codex行程('')).toBe(false)
 })
 
 test('agy 紀錄檔：Print mode 送出訊息才是任務，看得出結束與已跑多久，跨午夜也對', async () => {
