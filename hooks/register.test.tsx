@@ -41,6 +41,11 @@ test('從紀錄尾段判斷工作中', async () => {
   const 工作 = 解析紀錄尾段(尾段)
   expect(工作.開始時間).toBe(Date.parse('2026-12-07T08:00:00.000Z'))
   expect(工作.結束時間).toBe(null)
+  // token_count 帶的額度與寫入時間
+  expect(工作.額度).toEqual({
+    視窗: [{ usedPercent: 33, windowMinutes: 10080, resetsAt: 1796891397000 }],
+    更新於: Date.parse('2026-12-07T08:00:05.000Z'),
+  })
 
   const 完成 = 解析紀錄尾段(
     尾段 + '\n{"timestamp":"2026-12-07T08:01:00.000Z","type":"event_msg","payload":{"type":"task_complete"}}',

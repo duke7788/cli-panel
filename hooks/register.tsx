@@ -286,10 +286,12 @@ export type 紀錄摘要 = {
   最後時間: number | null
   // Codex 最新一則寫給使用者的進度說明（AgentMessage）的第一行，側邊面板工作中時顯示
   最新說明: string | null
+  // 最後一筆 token_count 帶的額度與寫入時間：Codex 每次呼叫模型後寫入，工作中靠它更新額度
+  額度: { 視窗: QuotaWindow[]; 更新於: number } | null
 }
 
 export function 解析紀錄尾段(尾段: string): 紀錄摘要 {
-  const 摘要: 紀錄摘要 = { 開始時間: null, 結束時間: null, 最後時間: null, 最新說明: null }
+  const 摘要: 紀錄摘要 = { 開始時間: null, 結束時間: null, 最後時間: null, 最新說明: null, 額度: null }
 
   // 最後一筆的時間：Codex 寫檔時不會更新檔案修改時間（一直停在建檔時間），改用紀錄裡的時間判斷多久沒動靜
   const 時間位置 = 尾段.lastIndexOf('"timestamp":"')
@@ -308,6 +310,26 @@ export function 解析紀錄尾段(尾段: string): 紀錄摘要 {
       try {
         const 文字 = JSON.parse(行).payload?.item?.content?.[0]?.text
         if (typeof 文字 === 'string' && 第一行(文字)) 摘要.最新說明 = 第一行(文字)
+      } catch {
+        // 被切斷的行跳過
+      }
+      continue
+    }
+
+    // 額度：token_count 裡的 rate_limits，欄位和官方查詢相同，只是寫法是底線
+    if (行首.includes('"type":"token_count"') && 行.includes('"rate_limits"')) {
+      try {
+        const 資料 = JSON.parse(行)
+        const 時間 = Date.parse(資料.timestamp)
+        const 額度資料 = 資料.payload?.rate_limits
+        const 視窗: QuotaWindow[] = []
+        for (const 項 of [額度資料?.primary, 額度資料?.secondary]) {
+          if (!項 || typeof 項.used_percent !== 'number') continue
+          視窗.push({ usedPercent: 項.used_percent, windowMinutes: 項.window_minutes ?? null, resetsAt: 項.resets_at ? 項.resets_at * 1000 : null })
+        }
+        // 短週期排前面：5 小時在前、每週在後
+        視窗.sort((a, b) => (a.windowMinutes ?? Infinity) - (b.windowMinutes ?? Infinity))
+        if (視窗.length && !Number.isNaN(時間)) 摘要.額度 = { 視窗, 更新於: 時間 }
       } catch {
         // 被切斷的行跳過
       }
@@ -597,6 +619,8 @@ async function 輪詢($: EngineInterface, 完整: boolean, 查額度 = 完整): 
     // 和經過時間同一個任務的最新進度說明
     let 最新說明 = ''
     let 最近活動: number | null = null
+    // 所有紀錄檔裡寫入時間最新的額度
+    let 紀錄額度: 紀錄摘要['額度'] = null
     const 近期任務: RecentTask[] = []
     const 尾段長度 = 262144
     // 看最新的 20 個：工作中的紀錄檔修改時間停在建檔時間，只看 5 個時，長任務會被後來開的新對話擠出去
@@ -618,6 +642,7 @@ async function 輪詢($: EngineInterface, 完整: boolean, 查額度 = 完整): 
           結束時間: 新增.結束時間 ?? 上次.摘要.結束時間,
           最後時間: 新增.最後時間 ?? 上次.摘要.最後時間,
           最新說明: 新增.最新說明 ?? 上次.摘要.最新說明,
+          額度: 新增.額度 ?? 上次.摘要.額度,
         }
         紀錄快取.set(檔.路徑, { 大小: 檔.大小, 修改時間: 檔.修改時間, 摘要 })
       } else {
@@ -632,6 +657,8 @@ async function 輪詢($: EngineInterface, 完整: boolean, 查額度 = 完整): 
         }
         紀錄快取.set(檔.路徑, { 大小: 檔.大小, 修改時間: 檔.修改時間, 摘要 })
       }
+      // 比寫入時間挑最新的，不看檔案順序：舊對話被重新打開時，前面的檔案可能是舊數字
+      if (摘要.額度 && (紀錄額度 === null || 摘要.額度.更新於 > 紀錄額度.更新於)) 紀錄額度 = 摘要.額度
       const 最後活動 = 摘要.最後時間 ?? 檔.修改時間
       // 下過指令的對話才算「上次工作」（和 agy 相同）；只開著 Codex 沒下指令的不算
       const 有任務 = 摘要.開始時間 !== null || 摘要.結束時間 !== null
@@ -711,14 +738,21 @@ async function 輪詢($: EngineInterface, 完整: boolean, 查額度 = 完整): 
 
     // 先算出新狀態，和目前的比對，內容變了才寫入
     const 舊 = await read($, 快照)
+    // 沒向官方查時，紀錄裡比畫面上更新的額度就拿來用（工作中每輪更新）；比較舊的不蓋掉官方查到的數字
+    let 新額度 = 查到額度
+    let 額度時間 = 查到額度 ? 現在 : 舊.quotaUpdatedAt
+    if (!查到額度 && 紀錄額度 && 紀錄額度.更新於 > (舊.quotaUpdatedAt ?? 0)) {
+      新額度 = 紀錄額度.視窗
+      額度時間 = 紀錄額度.更新於
+    }
     const 新: CodexSnapshot = {
       isInstalled: true,
       isWorking: 工作中,
       startedAt: 工作中 ? 開始時間 : null,
       // 只取到分鐘，工作中紀錄一直寫入時才不會每秒變
       lastWorkAt: 最近活動 !== null ? Math.floor(最近活動 / 60000) * 60000 : 舊.lastWorkAt,
-      quotas: 套用重置(查到額度 ?? 舊.quotas, 現在, 視窗 => ({ ...視窗, usedPercent: 0, resetsAt: null })),
-      quotaUpdatedAt: 查到額度 ? 現在 : 舊.quotaUpdatedAt,
+      quotas: 套用重置(新額度 ?? 舊.quotas, 現在, 視窗 => ({ ...視窗, usedPercent: 0, resetsAt: null })),
+      quotaUpdatedAt: 額度時間,
       model: 設定 ? 設定.模型 : 舊.model,
       effort: 設定 ? 設定.推理深度 : 舊.effort,
       isFast: 設定 ? 設定.快速模式 : 舊.isFast,

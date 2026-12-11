@@ -814,7 +814,7 @@ test('Codex 子代理有回合在跑時，經過時間仍從主任務開始算�
   expect(紀錄文字).toContain('共執行 1 個指令')
 })
 
-test('Codex 額度直接向官方查，不用對話紀錄裡的額度；開新對話時不查，查不到沿用上次', async ($, on) => {
+test('Codex 額度向官方查，只採用比官方晚寫入的對話紀錄額度；開新對話時不查，查不到沿用上次', async ($, on) => {
   on('command.register', () => ({ value: { command: 'cli-panel' } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('env.get', (_, e) => {
@@ -826,16 +826,17 @@ test('Codex 額度直接向官方查，不用對話紀錄裡的額度；開新�
   const 路徑 = (原始: string) => 原始.replace(/\\/g, '/')
   // 對話紀錄裡的額度是舊的 34%，官方實際已用 37%
   const 舊紀錄 = '{"timestamp":"2026-12-06T01:35:00.000Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":34.0,"window_minutes":10080,"resets_at":1796891397}}}}'
+  let 紀錄 = 舊紀錄
   on('fs.list', (_, e) => {
     if (路徑(e.path) === `${家}/sessions`) return { value: [{ name: '2026', kind: 'dir', size: 0, mtimeMs: 0 }] as FsEntry[] }
     if (路徑(e.path) === `${家}/sessions/2026`) return { value: [{ name: '12', kind: 'dir', size: 0, mtimeMs: 0 }] as FsEntry[] }
     if (路徑(e.path) === `${家}/sessions/2026/12`) return { value: [{ name: '07', kind: 'dir', size: 0, mtimeMs: 0 }] as FsEntry[] }
-    return { value: [{ name: 'rollout-old.jsonl', kind: 'file', size: 舊紀錄.length, mtimeMs: 現在 - 1000 }] as FsEntry[] }
+    return { value: [{ name: 'rollout-old.jsonl', kind: 'file', size: 紀錄.length, mtimeMs: 現在 - 1000 }] as FsEntry[] }
   })
   on('fs.read', (_, e) => {
     if (e.path.endsWith('config.toml')) return { value: 設定 }
     if (e.path.endsWith('models_cache.json')) return { value: 模型快取 }
-    return { value: 舊紀錄 }
+    return { value: 紀錄 }
   })
   const 查詢腳本: string[] = []
   let 查詢失敗 = false
@@ -874,6 +875,14 @@ test('Codex 額度直接向官方查，不用對話紀錄裡的額度；開新�
   await 時鐘.advance(6000)
   expect(查詢腳本).toHaveLength(1)
 
+  // Codex 工作中寫入比官方查詢晚的額度紀錄：不再查官方，下一次檢查就換成紀錄裡的已用 45%
+  紀錄 =
+    舊紀錄 +
+    '\n{"timestamp":"2026-12-07T09:00:10.000Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":45.0,"window_minutes":10080,"resets_at":1899999999}}}}'
+  await 時鐘.advance(9000)
+  expect(查詢腳本).toHaveLength(1)
+  expect(await 看HUD文字()).toContain('每週額度剩 55%')
+
   // 按重新整理但查不到：跳提示，額度沿用上次的
   查詢失敗 = true
   const ui = await $.ui.mount({ ...面板, surface: 'desktop' })
@@ -882,7 +891,7 @@ test('Codex 額度直接向官方查，不用對話紀錄裡的額度；開新�
   await ui.unmount()
   expect(查詢腳本).toHaveLength(2)
   expect(提示.some(項 => 項.startsWith('Codex 額度沒有更新'))).toBe(true)
-  expect(await 看HUD文字()).toContain('每週額度剩 63%')
+  expect(await 看HUD文字()).toContain('每週額度剩 55%')
 })
 
 test('模型清單讀不到：設定檔的模型與額度照樣顯示，錯誤訊息不會被平常的檢查清掉', async ($, on) => {

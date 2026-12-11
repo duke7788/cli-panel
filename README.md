@@ -9,7 +9,7 @@ Claude Code 的 mod：在輸入框上方顯示 Codex（GPT）與 Antigravity（a
 - 側邊面板每家卡片依序分成狀態、額度、近期任務、設定四區；近期任務列出最近 3 個：交辦內容的第一行、開始時間與用時（或工作中）。
 - 近期任務裡工作中的那一筆前面有轉圈圖示，下面多一行大概進度：Codex 是它最新一則進度說明，Antigravity 是已回應幾次。
 - 點近期任務會開啟「任務紀錄」面板：Codex 列出完整交辦內容、每則進度說明、直接編輯過的檔案（用指令寫入的不算）與執行過幾個指令；Antigravity 的對話內容格式沒有公開，只顯示基本資料與接續對話的 `agy -r` 指令。
-- 額度與模型清單不定時查：打開狀態列時查一次，任務結束時再查一次額度；額度的重置時間一到，畫面會先顯示為已恢復。覺得數字舊了按 ↻ 重新整理。
+- 額度與模型清單不定時查：打開狀態列時查一次，任務結束時再查一次額度；Codex 工作中另外從對話紀錄讀每輪寫入的最新額度（agy 沒有寫在本機，工作中不更新）；額度的重置時間一到，畫面會先顯示為已恢復。覺得數字舊了按 ↻ 重新整理。
 - 側邊面板最上方左邊顯示 cli-panel 自己的版本；GitHub 上有新版時出現「更新到 x.y.z」按鈕，用目前的 Claude 執行 `claude plugin marketplace update local-mods` 與 `claude plugin update cli-panel@local-mods`（外掛資料夾是 git 資料夾時先 `git pull --ff-only`），完成後執行 `/reload-plugins` 或開新對話套用。
 - 卡片顯示兩家的版本：Codex 有新版時出現「更新到 x.y.z」按鈕，用 `npm install -g @openai/codex@latest` 更新（Codex 工作中不能按）；Antigravity 會自己在背景更新，只顯示版本。最新版本在打開狀態列、按 ↻ 時向 npm 查詢。
 - 查詢額度與狀態時只讀不寫；在側邊面板切換模型或推理深度時，才會寫入 `~/.codex/config.toml` 或 `~/.gemini/antigravity-cli/settings.json`，寫入前會把上一版備份成同資料夾的 `.bak-cli-panel` 檔。
