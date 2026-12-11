@@ -69,13 +69,17 @@ const 初始agy快照: AgySnapshot = {
   model: '',
   planner: '',
   executor: '',
+  orchestratorModels: { planner: [], executor: [] },
+  orchestratorPageUnreadable: false,
   defaultModel: '',
   recentTasks: [],
   version: '',
   error: null,
 }
 // 欄位變動時換 shape 標籤，舊版存下的值會被當成初始值
-const agy快照 = atom({ plugin: 'cli-panel', key: 'agySnapshot' } as const, 初始agy快照, { shape: 'agy-9' })
+const agy快照 = atom({ plugin: 'cli-panel', key: 'agySnapshot' } as const, 初始agy快照, { shape: 'agy-11' })
+// 上次從官方說明頁抓到的決策／執行清單存在 $.store，開新對話或斷網時沿用
+const 協調清單存放鍵 = 'orchestratorModels'
 // ===== 輸入框上方橫列的 HUD：GPT 與 AGY 兩個 LOGO，外圈顯示額度 =====
 
 // 橫列、面板、文字版一律顯示剩餘額度
@@ -234,9 +238,9 @@ export function 左側段落們(codex: CodexSnapshot, agy: AgySnapshot): 左側�
     if (agy.isWorking) {
       段落.push({ 種類: 'AGY', 主文字: 'Agy 工作中', 副文字: '', 工作中: true, 開始時間: agy.startedAt })
     } else {
-      // 沒設定模型時用 agy 回報的實際模型
+      // 沒設定模型時用 agy 回報的實際模型；也沒問到時至少標示用的是官方預設
       const 目前 = 拆解agy模型(agy.model || agy.defaultModel)
-      段落.push({ 種類: 'AGY', 主文字: 目前.模型, 副文字: 目前.深度, 工作中: false })
+      段落.push({ 種類: 'AGY', 主文字: 目前.模型 || '官方預設模型', 副文字: 目前.深度, 工作中: false })
     }
   }
 
@@ -1047,6 +1051,24 @@ async function 讀取agy模型清單($: EngineInterface): Promise<void> {
     const 版本結果 = await $.process.run([執行檔, '--version'], { timeoutMs: 30000 })
     const 版本 = 版本結果.exitCode === 0 ? (版本結果.stdout.trim().split(/\r?\n/)[0] ?? '').trim() : ''
     if (/^\d+(\.\d+)+/.test(版本)) await update($, agy快照, 舊 => (舊.version === 版本 ? 舊 : { ...舊, version: 版本 }))
+
+    // Orchestrator 的決策、執行可選模型：agy 沒有提供（agy models、agy acp 都沒有），只有官方模型說明頁的表格寫明
+    // 斷網時沿用上次的清單；頁面讀到了卻看不懂時，面板另外提示
+    try {
+      const 回應 = await $.http.fetch('https://antigravity.google/docs/models/', { timeoutMs: 10000 })
+      if (回應.ok) {
+        const 協調 = 解析協調模型(回應.text)
+        const 看不懂 = 協調 === null
+        await update($, agy快照, 舊 => {
+          const 清單 = 協調 ?? 舊.orchestratorModels
+          if (舊.orchestratorPageUnreadable === 看不懂 && JSON.stringify(舊.orchestratorModels) === JSON.stringify(清單)) return 舊
+          return { ...舊, orchestratorModels: 清單, orchestratorPageUnreadable: 看不懂 }
+        })
+        if (協調) await $.store.set(協調清單存放鍵, 協調)
+      }
+    } catch {
+      // 斷網、官方沒回應或存不下來，下次重新整理再查
+    }
   } catch (錯誤) {
     const 訊息 = 錯誤 instanceof Error ? 錯誤.message : String(錯誤)
     await update($, agy快照, 舊 => (舊.error === 訊息 ? 舊 : { ...舊, error: 訊息 }))
@@ -1069,11 +1091,35 @@ export function 挑選agy標籤(清單: string[], 模型: string, 想要深度: 
   return 候選.find(標籤 => 拆解agy模型(標籤).深度 === 想要深度) ?? 候選.find(標籤 => 拆解agy模型(標籤).深度 === 'High') ?? 候選[0] ?? ''
 }
 
-// Orchestrator 的決策、執行模型可選哪些，依官方模型說明頁（antigravity.google/docs/models/）；預設各是第一個
+// Orchestrator 的決策、執行兩個角色；可選模型從官方模型說明頁抓（解析協調模型）
 const 協調角色 = {
-  planner: { 名稱: '決策', 可選: ['Gemini 4 Neon', 'Gemini 4 Carbon', 'Claude Opus 5.5'] },
-  executor: { 名稱: '執行', 可選: ['Gemini 4 Hydrogen', 'Gemini 4 Neon', 'Claude Sonnet 5.5'] },
+  planner: { 名稱: '決策' },
+  executor: { 名稱: '執行' },
 } as const
+
+// 官方模型說明頁（antigravity.google/docs/models/）的 Orchestrator 表格：
+// 「Orchestrator Model」「Executor Model」兩列的 Supported models 欄，模型名稱包在 <strong> 裡，預設的後面寫 (default)
+// 預設的排第一；任一列讀不到就回 null
+export function 解析協調模型(網頁: string): { planner: string[]; executor: string[] } | null {
+  const 結果 = { planner: [] as string[], executor: [] as string[] }
+  for (const 片段 of 網頁.split('<tr')) {
+    // 只看這一列：表格後面的說明文字也會提到 Orchestrator Model
+    const 列 = 片段.split('</tr>')[0] ?? ''
+    let 角色: 'planner' | 'executor' | null = null
+    if (列.includes('<strong>Orchestrator Model</strong>')) 角色 = 'planner'
+    else if (列.includes('<strong>Executor Model</strong>')) 角色 = 'executor'
+    if (!角色) continue
+
+    const 欄 = 列.split('data-label="Supported models"')[1] ?? ''
+    for (const 符合 of 欄.matchAll(/<strong>([^<]+)<\/strong>(?:<\/a>)?(\s*\(default\))?/g)) {
+      const 名稱 = (符合[1] ?? '').trim()
+      if (!名稱 || 結果[角色].includes(名稱)) continue
+      if (符合[2]) 結果[角色].unshift(名稱)
+      else 結果[角色].push(名稱)
+    }
+  }
+  return 結果.planner.length && 結果.executor.length ? 結果 : null
+}
 
 // 寫回 settings.json，其他設定原樣保留；空字串代表改回 agy 預設（刪掉那個鍵）
 // model 寫在最外層，planner／executor 寫在 orchestrator 底下
@@ -1484,6 +1530,18 @@ export const register: Register = on => {
       // 沿用預設：兩家都開
     }
 
+    // 讀回上次從官方說明頁抓到的決策／執行清單；重新載入 mod 時狀態裡已有清單就不蓋掉
+    try {
+      const 存的 = (await $.store.get(協調清單存放鍵)) as { planner?: unknown; executor?: unknown } | undefined
+      const 是字串陣列 = (值: unknown): 值 is string[] => Array.isArray(值) && 值.every(項 => typeof 項 === 'string')
+      if (存的 && 是字串陣列(存的.planner) && 是字串陣列(存的.executor)) {
+        const 清單 = { planner: 存的.planner, executor: 存的.executor }
+        await update($, agy快照, 舊 => (舊.orchestratorModels.planner.length ? 舊 : { ...舊, orchestratorModels: 清單 }))
+      }
+    } catch {
+      // 沒存過或存放區無法使用：等第一次抓到說明頁
+    }
+
     // 重新載入 mod 時若正好在重讀，「更新中…」會留在狀態裡，開場先清掉
     if (await read($, 更新中)) await update($, 更新中, () => false)
 
@@ -1799,7 +1857,7 @@ export const register: Register = on => {
             {狀態.version !== '' && (
               <Box flexDirection="row" alignItems="center" flexWrap="wrap" gap="sm">
                 <Text dimColor size="caption">
-                  {`版本 ${狀態.version}`}
+                  {`Codex 版本 ${狀態.version}`}
                   {有新版(狀態.version, 狀態.latestVersion) ? ` · 有新版 ${狀態.latestVersion}` : 狀態.latestVersion ? ' · 已是最新' : ''}
                 </Text>
                 {有新版(狀態.version, 狀態.latestVersion) &&
@@ -1882,14 +1940,16 @@ export const register: Register = on => {
 
     // 模型選單：同一模型的各推理深度只列一次，最前面放「agy 預設」；目前值不在清單中也要列出
     // 沒設定模型時，用 agy 回報的實際模型決定推理深度選單與要不要顯示 Orchestrator 選單
+    // agy models 的 Orchestrator (Neon)、(Carbon)、(Argon)… 合併成一列「Orchestrator」，和 agy 的 /model、桌面版一樣，決策模型在下面另外選
     const agy目前 = 拆解agy模型(agy.model || agy.defaultModel)
-    const agy模型值 = agy.model ? agy目前.模型 : ''
+    const agy模型值 = agy.model ? (agy目前.模型.startsWith('Orchestrator') ? 'Orchestrator' : agy目前.模型) : ''
     const agy模型選項 = [{ value: '', label: agy.defaultModel ? `（Antigravity 預設：${agy.defaultModel}）` : '（Antigravity 預設）' }]
     for (const 標籤 of agy.models) {
-      const 名稱 = 拆解agy模型(標籤).模型
+      let 名稱 = 拆解agy模型(標籤).模型
+      if (名稱.startsWith('Orchestrator')) 名稱 = 'Orchestrator'
       if (!agy模型選項.some(項 => 項.value === 名稱)) agy模型選項.push({ value: 名稱, label: 名稱 })
     }
-    if (agy.model && !agy模型選項.some(項 => 項.value === agy目前.模型)) agy模型選項.push({ value: agy目前.模型, label: agy目前.模型 })
+    if (agy.model && !agy模型選項.some(項 => 項.value === agy模型值)) agy模型選項.push({ value: agy模型值, label: agy模型值 })
 
     // 推理深度選單：目前模型有的深度，由淺到深
     const agy深度選項: { value: string; label: string }[] = []
@@ -1900,13 +1960,14 @@ export const register: Register = on => {
     // Orchestrator 的決策、執行各一組「模型＋推理深度」選單
     const 協調選單 = (角色: keyof typeof 協調角色) => {
       const 設定 = 協調角色[角色]
-      const 預設模型 = 設定.可選[0]
+      const 可選 = agy.orchestratorModels[角色]
+      const 預設模型 = 可選[0] ?? ''
       const 目前標籤 = agy[角色]
       const 目前 = 拆解agy模型(目前標籤)
 
-      // 模型：官方列出可擔任這個角色、而且帳號用得到的模型
-      const 模型選項 = [{ value: '', label: `（Antigravity 預設：${預設模型}）` }]
-      for (const 名稱 of 設定.可選) {
+      // 模型：官方列出可擔任這個角色、而且帳號用得到的模型；還沒抓到說明頁時只有「agy 預設」
+      const 模型選項 = [{ value: '', label: 預設模型 ? `（Antigravity 預設：${預設模型}）` : '（Antigravity 預設）' }]
+      for (const 名稱 of 可選) {
         if (agy.models.some(標籤 => 拆解agy模型(標籤).模型 === 名稱)) 模型選項.push({ value: 名稱, label: 名稱 })
       }
       if (目前標籤 && !模型選項.some(項 => 項.value === 目前.模型)) 模型選項.push({ value: 目前.模型, label: 目前.模型 })
@@ -1983,7 +2044,7 @@ export const register: Register = on => {
         {近期任務清單('agy', agy.recentTasks, agy進度)}
 
         <Box key="agy-settings" flexDirection="column" gap="xs">
-          {區塊標題('agy-settings-title', '設定', agy.version !== '' ? `版本 ${agy.version} · 會自動在背景更新` : '')}
+          {區塊標題('agy-settings-title', '設定', agy.version !== '' ? `Antigravity 版本 ${agy.version} · 會自動在背景更新` : '')}
           <Box key="agy-selects" flexDirection="row" flexWrap="wrap" gap="sm">
         <Select
           key="agy-model"
@@ -1993,7 +2054,14 @@ export const register: Register = on => {
           onSelect={值 => {
             if (值 === agy模型值) return
             // 只接受清單裡的模型；選「agy 預設」就刪掉 model 鍵
-            const 標籤 = 值 ? 挑選agy標籤(agy.models, 值, agy目前.深度) : ''
+            let 標籤 = 值 ? 挑選agy標籤(agy.models, 值, agy目前.深度) : ''
+            // Orchestrator：model 鍵仍要寫完整名稱（只寫 Orchestrator 會被當成 Gemini 4 Neon），挑跟決策模型同名的，
+            // 例如 Gemini 4 Carbon → Orchestrator (Carbon)；沒有同名的（Claude Opus 5.5）就用第一個，實際決策模型以 orchestrator.planner 為準
+            if (值 === 'Orchestrator') {
+              const 決策 = 拆解agy模型(agy.planner).模型 || agy.orchestratorModels.planner[0] || ''
+              const 候選 = agy.models.filter(項 => 項.startsWith('Orchestrator ('))
+              標籤 = 候選.find(項 => 決策.endsWith(` ${項.match(/^Orchestrator \((.+)\)$/)?.[1]}`)) ?? 候選[0] ?? ''
+            }
             if (值 && !標籤) return
             void 寫入agy設定($, 'model', 標籤)
           }}
@@ -2016,6 +2084,9 @@ export const register: Register = on => {
               <Text dimColor size="caption">Orchestrator：決策模型負責規劃，執行模型負責動手</Text>
               {協調選單('planner')}
               {協調選單('executor')}
+              {agy.orchestratorPageUnreadable && (
+                <Text dimColor size="caption">看不懂官方模型說明頁（可能改版了），決策／執行選單沿用上次抓到的清單</Text>
+              )}
             </Box>
           )}
           <Text dimColor size="caption">寫入 ~/.gemini/antigravity-cli/settings.json，Antigravity 下次執行就套用</Text>

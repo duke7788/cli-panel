@@ -57,6 +57,10 @@ export type AgySnapshot = {
   // settings.json 的 orchestrator.planner／executor（決策、執行模型的標籤）；空字串代表用 agy 預設
   planner: string
   executor: string
+  // 官方模型說明頁列出可擔任決策、執行的模型名稱，預設的排第一；還沒抓到時是空陣列
+  orchestratorModels: { planner: string[]; executor: string[] }
+  // 官方模型說明頁讀到了卻看不懂（多半是改版），決策／執行選單沿用上次的清單
+  orchestratorPageUnreadable: boolean
   // 沒設定 model 時，agy -p "/model" 回報的實際模型標籤
   defaultModel: string
   // 最近 5 次 agy -p，新的在前

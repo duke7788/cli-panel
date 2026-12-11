@@ -43,6 +43,8 @@ const agy模型輸出 = [
   'gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)',
   'gemini-4-carbon-high\tGemini 4 Carbon (High)',
   'gemini-pro-orchestrator-neon\tOrchestrator (Neon)',
+  'gemini-pro-orchestrator\tOrchestrator (Carbon)',
+  'gemini-pro-orchestrator-argon\tOrchestrator (Argon)',
   '',
 ].join('\r\n')
 
@@ -89,8 +91,19 @@ test('面板畫出 Codex 與 agy 卡片、額度，選單會寫回設定檔', as
     const 輸出 = e.argv[1] === 'models' ? agy模型輸出 : agy額度輸出
     return { value: { exitCode: 0, stdout: 輸出, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
+  // 官方模型說明頁：Orchestrator 決策、執行的可選模型從這裡抓；其他網址當作查不到
+  const 查詢網址: string[] = []
+  on('http.fetch', (_, e) => {
+    查詢網址.push(e.url)
+    if (!e.url.startsWith('https://antigravity.google/docs/models/')) return { value: { status: 404, ok: false, headers: {}, text: '' } }
+    const 說明頁 = [
+      '<tr role="row"><td role="rowheader"><strong>Orchestrator Model</strong> (planner)</td><td data-label="Supported models"><strong>Gemini 4 Neon</strong></a> (default), <strong>Gemini 4 Carbon</strong>, <strong>Claude Opus 5.5</strong></td></tr>',
+      '<tr role="row"><td role="rowheader"><strong>Executor Model</strong></td><td data-label="Supported models"><strong>Gemini 4 Hydrogen</strong></a> (default), <strong>Gemini 4 Neon</strong>, <strong>Claude Sonnet 5.5</strong></td></tr>',
+    ].join('')
+    return { value: { status: 200, ok: true, headers: {}, text: 說明頁 } }
+  })
   // agy 的 settings.json：其他設定要原樣保留
-  let agy設定 = '{\n  "permissions": { "allow": ["Bash(ls)"] },\n  "model": "Gemini 4 Hydrogen (Low)"\n}\n'
+  let agy設定 ='{\n  "permissions": { "allow": ["Bash(ls)"] },\n  "model": "Gemini 4 Hydrogen (Low)"\n}\n'
   // 引擎交給 hook 的路徑是 Windows 反斜線格式
   const 路徑 = (原始: string) => 原始.replace(/\\/g, '/')
   on('fs.list', (_, e) => {
@@ -284,14 +297,31 @@ test('面板畫出 Codex 與 agy 卡片、額度，選單會寫回設定檔', as
   // Orchestrator：模型本身沒有推理深度選單，改出現決策、執行各一組「模型＋深度」
   // （兩張卡片各一個使用開關、Codex 三個、agy 模型一個、決策兩個、執行兩個）
   await 重開面板()
-  await $.ui.select({ plugin: 'cli-panel', key: 'agy-model', value: 'Orchestrator (Neon)' })
+  // agy models 的 Orchestrator (Neon)、(Carbon)、(Argon) 合併成一列「Orchestrator」，和 agy 的 /model、桌面版一樣
+  const 模型選單 = JSON.stringify(await ui.findAll({ type: 'Select' }))
+  expect(模型選單.split('"value":"Orchestrator"').length - 1).toBe(1)
+  expect(模型選單.includes('Orchestrator (Argon)')).toBe(false)
+  // 還沒選決策模型：寫入官方預設決策模型（Gemini 4 Neon）對應的完整名稱
+  await $.ui.select({ plugin: 'cli-panel', key: 'agy-model', value: 'Orchestrator' })
   expect(JSON.parse(agy寫入()?.text ?? '{}').model).toBe('Orchestrator (Neon)')
   await 重開面板()
   expect(await ui.findAll({ type: 'Select' })).toHaveLength(10)
+  // 決策、執行的可選模型與預設來自官方說明頁
+  expect(查詢網址).toContain('https://antigravity.google/docs/models/')
+  const 協調選單 = JSON.stringify(await ui.findAll({ type: 'Select' }))
+  expect(協調選單).toContain('（Antigravity 預設：Gemini 4 Neon）')
+  expect(協調選單).toContain('（Antigravity 預設：Gemini 4 Hydrogen）')
 
   // 決策模型換 Carbon → 寫進 orchestrator.planner，深度沒指定就用 High
   await $.ui.select({ plugin: 'cli-panel', key: 'agy-planner', value: 'Gemini 4 Carbon' })
   expect(JSON.parse(agy寫入()?.text ?? '{}').orchestrator).toEqual({ planner: 'Gemini 4 Carbon (High)' })
+
+  // 換成一般模型再選回 Orchestrator：寫入跟決策模型同名的 Orchestrator (Carbon)
+  await 重開面板()
+  await $.ui.select({ plugin: 'cli-panel', key: 'agy-model', value: 'Gemini 4 Neon' })
+  await 重開面板()
+  await $.ui.select({ plugin: 'cli-panel', key: 'agy-model', value: 'Orchestrator' })
+  expect(JSON.parse(agy寫入()?.text ?? '{}').model).toBe('Orchestrator (Carbon)')
 
   // 執行模型沒設定時選深度 → 用預設的 Hydrogen 加上這個深度
   await 重開面板()
@@ -372,6 +402,9 @@ test('agy 沒有設定檔：問 agy 實際模型，Orchestrator 選單照樣出�
     return { value: undefined }
   })
   const 時鐘 = mock.clock(on, { now: 現在 })
+  // 上次對話從官方說明頁抓到的決策／執行清單；這次說明頁讀到了卻看不懂（改版）
+  mock.store(on, { orchestratorModels: { planner: ['Gemini 4 Carbon', 'Gemini 4 Neon'], executor: ['Gemini 4 Hydrogen'] } })
+  on('http.fetch', () => ({ value: { status: 200, ok: true, headers: {}, text: '<html><body>改版了</body></html>' } }))
   // 沒裝 Codex、agy 有裝但沒有 settings.json
   on('fs.exists', (_, e) => ({ value: e.path.endsWith('agy.exe') }))
   const 執行紀錄: string[][] = []
@@ -399,6 +432,9 @@ test('agy 沒有設定檔：問 agy 實際模型，Orchestrator 選單照樣出�
   expect(選單).toContain('（Antigravity 預設：Orchestrator (Neon)）')
   expect(選單).toContain('agy-planner')
   expect(選單).toContain('agy-executor')
+  // 說明頁看不懂：沿用上次存下的清單，並提示可能改版
+  expect(選單).toContain('（Antigravity 預設：Gemini 4 Carbon）')
+  expect(await ui.find({ type: 'Text', text: /看不懂官方模型說明頁/ })).toBeDefined()
   await ui.unmount()
   expect(執行紀錄.filter(指令 => 指令[1] === '-p' && 指令[2] === '/model')).toHaveLength(1)
 })
@@ -981,10 +1017,10 @@ test('版本：Codex 有新版時顯示更新按鈕，按下用 npm 更新後顯
   expect(讀過的路徑).toContain('C:/Users/t/AppData/Roaming/npm/node_modules/@openai/codex/package.json')
   expect(查詢網址).toContain('https://registry.npmjs.org/@openai/codex/latest')
   let 畫面 = await 看面板()
-  expect(畫面.文字).toContain('版本 0.174.0')
+  expect(畫面.文字).toContain('Codex 版本 0.174.0')
   expect(畫面.文字).toContain(' · 有新版 0.175.0')
   expect(畫面.按鈕).toContain('codex-update')
-  expect(畫面.文字).toContain('版本 1.5.28 · 會自動在背景更新')
+  expect(畫面.文字).toContain('Antigravity 版本 1.5.28 · 會自動在背景更新')
 
   // 按更新：跑 npm.cmd install -g @openai/codex@latest（避開會被執行原則擋下的 npm.ps1），完成後重讀版本
   const ui = await $.ui.mount({ ...面板, surface: 'desktop' })
@@ -997,7 +1033,7 @@ test('版本：Codex 有新版時顯示更新按鈕，按下用 npm 更新後顯
   expect(更新腳本[0]).toContain('if ($null -eq $LASTEXITCODE) { exit 1 }')
   expect(提示).toContain('Codex 已更新到 0.175.0')
   畫面 = await 看面板()
-  expect(畫面.文字).toContain('版本 0.175.0')
+  expect(畫面.文字).toContain('Codex 版本 0.175.0')
   expect(畫面.文字).toContain(' · 已是最新')
   expect(畫面.按鈕.includes('codex-update')).toBe(false)
 

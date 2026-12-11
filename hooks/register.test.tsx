@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import type { AgySnapshot, CodexSnapshot } from '../types'
 import { 經過時間文字 } from './elapsed'
-import { Codex顯示名稱, 左側段落們, 拆解agy模型, 挑選agy標籤, 改寫頂層設定, 有新版, 解析agy紀錄, 解析agy對話標題, 解析agy額度, 找出交辦內容, 解析Codex額度回應, 解析紀錄尾段, 讀取頂層設定, AGY圖示資料, GPT圖示資料, 單一圖示圖 } from './register'
+import { Codex顯示名稱, 左側段落們, 拆解agy模型, 挑選agy標籤, 解析協調模型, 改寫頂層設定, 有新版, 解析agy紀錄, 解析agy對話標題, 解析agy額度, 找出交辦內容, 解析Codex額度回應, 解析紀錄尾段, 讀取頂層設定, AGY圖示資料, GPT圖示資料, 單一圖示圖 } from './register'
 
 const 設定 = [
   'model = "gpt-6.2-sol"',
@@ -212,6 +212,11 @@ test('HUD 左側：兩家各自判斷，閒置顯示模型，工作中顯示經�
   expect(左側段落們({ ...Codex基本, isInstalled: false }, { ...agy基本, defaultModel: 'Orchestrator (Neon)' })).toEqual([
     { 種類: 'AGY', 主文字: 'Orchestrator (Neon)', 副文字: '', 工作中: false },
   ])
+
+  // agy 沒設定模型、也沒問到實際模型：標示為官方預設，不留空白
+  expect(左側段落們({ ...Codex基本, isInstalled: false }, agy基本)).toEqual([
+    { 種類: 'AGY', 主文字: '官方預設模型', 副文字: '', 工作中: false },
+  ])
 })
 
 test('HUD：還沒有額度紀錄時只畫底軌，不會出錯', async () => {
@@ -234,6 +239,28 @@ test('agy 模型標籤：拆出推理深度；換模型時保留深度，沒有�
   expect(挑選agy標籤(清單, 'Gemini 4 Carbon', 'Low')).toBe('Gemini 4 Carbon (High)')
   expect(挑選agy標籤(清單, 'Orchestrator (Neon)', 'Low')).toBe('Orchestrator (Neon)')
   expect(挑選agy標籤(清單, '不存在的模型', 'Low')).toBe('')
+})
+
+test('Orchestrator 可選模型：讀官方說明頁表格，預設排第一；表格外的文字不算，讀不到回 null', async () => {
+  // 取自 antigravity.google/docs/models/ 的表格結構；執行列故意把預設放第二個
+  const 網頁 = [
+    '<table><thead><tr role="row"><th role="columnheader">Role</th><th role="columnheader">Supported models</th></tr></thead><tbody role="rowgroup">',
+    '<tr role="row"><td role="rowheader" data-label="Role" data-label-auto="true"><strong>Orchestrator Model</strong> (planner)</td>',
+    '<td role="cell" data-label="Responsibilities">Explores the codebase, writes the plan, and reviews progress</td>',
+    '<td role="cell" data-label="Supported models" data-label-auto="true"><a href="#gemini-4-neon"><strong>Gemini 4 Neon</strong></a> (default), <a href="/blog/x"><strong>Gemini 4 Carbon</strong></a>, <strong>Claude Opus 5.5</strong></td></tr>',
+    '<tr role="row"><td role="rowheader" data-label="Role"><strong>Executor Model</strong></td>',
+    '<td role="cell" data-label="Responsibilities">Searches, edits files, runs builds and tests</td>',
+    '<td role="cell" data-label="Supported models"><a href="#gemini-4-neon"><strong>Gemini 4 Neon</strong></a>, <a href="/blog/y"><strong>Gemini 4 Hydrogen</strong></a> (default), <strong>Claude Sonnet 5.5</strong></td></tr>',
+    '</tbody></table>',
+    '<p>To change the default <strong>Orchestrator Model</strong> and <strong>Executor Model</strong>, open <strong>Settings</strong></p>',
+  ].join('\n')
+  expect(解析協調模型(網頁)).toEqual({
+    planner: ['Gemini 4 Neon', 'Gemini 4 Carbon', 'Claude Opus 5.5'],
+    executor: ['Gemini 4 Hydrogen', 'Gemini 4 Neon', 'Claude Sonnet 5.5'],
+  })
+
+  // 頁面改版、找不到表格：回 null，沿用上次的清單
+  expect(解析協調模型('<html><body>改版了</body></html>')).toBeNull()
 })
 
 test('Codex 顯示名稱：去掉 -、首字大寫，gpt 寫成 GPT、xhigh 寫成 XHigh', async () => {
