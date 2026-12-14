@@ -35,6 +35,7 @@ Claude Code 的 mod：在輸入框上方顯示 Codex（GPT）與 Antigravity（a
 - 卡片顯示兩家的版本：Codex 有新版時出現「更新到 x.y.z」按鈕，用 `npm install -g @openai/codex@latest` 更新（Codex 工作中不能按）；Antigravity 會自己在背景更新，只顯示版本。最新版本在打開狀態列、按 ↻ 時向 npm 查詢。
 - 查詢額度與狀態時只讀不寫；在側邊面板切換模型或推理深度時，才會寫入 `~/.codex/config.toml` 或 `~/.gemini/antigravity-cli/settings.json`，寫入前會把上一版備份成同資料夾的 `.bak-cli-panel` 檔。
 - 目前只支援 Windows：Antigravity 的偵測與 Codex 的額度查詢都依賴 Windows 的路徑與 PowerShell。
+- 桌面版與終端機都能使用：終端機畫不出圖形，圓環改成額度文字，狀態列的按鈕改成「重整 設定 關閉」。
 
 ## 安裝
 

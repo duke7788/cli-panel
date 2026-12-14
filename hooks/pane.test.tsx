@@ -205,6 +205,15 @@ test('面板畫出 Codex 與 agy 卡片、額度，選單會寫回設定檔', as
   expect(計時).toContain('Codex 工作中')
   expect(計時).toContain(`"開始時間":${Date.parse('2026-12-07T08:57:00.000Z')}`)
   expect(JSON.stringify(await 橫列.findAll({ type: 'Text' }))).toContain('Gemini 4 Hydrogen')
+  // 終端機沒有 Svg（元件表補上的 Svg 畫成空白）：不放圖示，改在右邊顯示額度文字
+  const 終端機橫列 = await $.ui.mount({ plugin: 'cli-panel', component: 'AbovePrompt', surface: 'terminal', props: 橫列屬性 })
+  expect(await 終端機橫列.find({ type: 'Svg' })).toBeUndefined()
+  expect(JSON.stringify(await 終端機橫列.findAll({ type: 'Text' }))).toContain('每週額度剩 67%')
+  // 終端機的按鈕用中文字，符號寬度不一會讓可點位置跑掉
+  const 終端機文字 = (await 終端機橫列.findAll({ type: 'Text' })).map(文字 => 文字.text)
+  expect(終端機文字).toEqual(expect.arrayContaining(['重整', '設定', '關閉']))
+  expect(終端機文字.some(文字 => /[↻⚙✕]/.test(文字 ?? ''))).toBe(false)
+  await 終端機橫列.unmount()
 
   // 按 ↻ 重新整理：重讀 agy 額度、模型清單、版本與近期任務的標題
   await 橫列.press({ key: 'cli-refresh' })

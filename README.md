@@ -37,6 +37,7 @@ The task log (任務紀錄) opened by clicking a recent task:
 - Each card shows the tool's version. When a newer Codex is available, an "Update to x.y.z" button appears and updates it with `npm install -g @openai/codex@latest` (unavailable while Codex is working). Antigravity updates itself in the background, so only its version is shown. The latest versions are checked on npm when the status bar opens or ↻ is pressed.
 - Checking usage and status only reads files and never writes them. Only switching the model or reasoning effort in the side panel writes to `~/.codex/config.toml` or `~/.gemini/antigravity-cli/settings.json`, and the previous version is first backed up as a `.bak-cli-panel` file in the same folder.
 - Windows only for now: Antigravity detection and Codex usage queries depend on Windows paths and PowerShell.
+- Works in both the desktop app and the terminal. The terminal cannot draw images, so the rings become usage text and the status bar buttons read 重整 / 設定 / 關閉 (Refresh / Settings / Close).
 
 ## Installation
 

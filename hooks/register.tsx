@@ -1653,6 +1653,8 @@ export const register: Register = on => {
 
     const 元件 = $.ui.resolve(e)
     const { Box, Text, Button } = 元件
+    // 元件表會補齊所有元件名稱，終端機的 Svg 畫成空白，不能用 'Svg' in 元件 判斷
+    const 能畫圖 = e.surface !== 'terminal'
     // 側邊面板關掉的那一家當成沒安裝，不畫
     const 開關 = await read($, 啟用)
     const 讀到的Codex = await read($, 快照)
@@ -1677,7 +1679,7 @@ export const register: Register = on => {
           {段落們.map((段, 序) => (
             <Box key={`hud-${序}`} flexDirection="row" alignItems="center" gap="sm" flexShrink={序 === 段落們.length - 1 ? 1 : 0} minWidth={0}>
               {序 > 0 && <Text dimColor size="footnote">{'  |  '}</Text>}
-              {'Svg' in 元件 && (
+              {能畫圖 && 'Svg' in 元件 && (
                 // 寬高都要指定，只給寬度時高度會沿用圖檔原本的尺寸
                 // 不加 isInteractive：那會改用內嵌框架畫，畫面重畫時框架重新載入，滑鼠移到按鈕上會閃動；一般圖片也能跑呼吸動畫
                 <元件.Svg
@@ -1709,19 +1711,20 @@ export const register: Register = on => {
             </Box>
           ))}
         </Box>
-        {!('Svg' in 元件) && 段落們.length > 0 && <Text dimColor>{額度說明.join('，')}</Text>}
+        {!能畫圖 && 段落們.length > 0 && <Text dimColor>{額度說明.join('，')}</Text>}
         {/* 按鈕沒有圖示屬性：用齒輪與 ✕ 字元當圖示（齒輪加文字樣式選擇符，避免變成彩色 emoji），齒輪字級放大才和 ✕ 平衡。
             不用 role="dismiss"：桌面版會把整列改成提示樣式，按鈕被擠到右上角，無法上下置中 */}
         {/* 三個按鈕包在同一個無間距的 Box，讓重新整理、齒輪與 ✕ 靠在一起（使用者選的 H1 設計） */}
-        <Box flexDirection="row" alignItems="center" gap={0}>
+        {/* 終端機改用中文字：↻ ⚙ ✕ 在終端機畫出的寬度和算的不同，按鈕可點的位置會跑掉 */}
+        <Box flexDirection="row" alignItems="center" gap={能畫圖 ? 0 : 1}>
           <Button key="cli-refresh" label="重新整理" plain dimColor onPress={() => void 全部重讀($)}>
-            <Text>↻</Text>
+            <Text>{能畫圖 ? '↻' : '重整'}</Text>
           </Button>
           <Button key="cli-settings" label="打開 CLI 狀態面板" plain dimColor onPress={() => void $.ui.open({ id: 面板, title: 面板標題 })}>
-            <Text size="heading">{'⚙︎'}</Text>
+            {能畫圖 ? <Text size="heading">{'⚙︎'}</Text> : <Text>設定</Text>}
           </Button>
           <Button key="cli-hide" label="關閉 CLI 狀態列" plain dimColor onPress={() => 切換橫列($, false)}>
-            <Text>✕</Text>
+            <Text>{能畫圖 ? '✕' : '關閉'}</Text>
           </Button>
         </Box>
       </Box>
@@ -1731,6 +1734,8 @@ export const register: Register = on => {
   on('ui.render', { component: 'Pane', requestId: 面板 }, async ($, e) => {
     const 元件 = $.ui.resolve(e)
     const { Box, Text, Select, Progress, Button } = 元件
+    // 同 HUD：終端機的 Svg 畫成空白
+    const 能畫圖 = e.surface !== 'terminal'
     const 狀態 = await read($, 快照)
     const agy = await read($, agy快照)
     const 開關 = await read($, 啟用)
@@ -1751,7 +1756,7 @@ export const register: Register = on => {
     const 卡片標題 = (名稱: string, 資料: 圖示資料, 狀態文字: string, 開始時間: number | null = null) => (
       <Box key={`${名稱}-title`} flexDirection="row" alignItems="center" gap="md">
         {/* 不加 isInteractive，理由同 HUD：避免重畫時內嵌框架重新載入而閃動 */}
-        {'Svg' in 元件 && <元件.Svg source={單一圖示圖(資料, 44)} alt={資料.說明.join('，')} width={44} height={44} />}
+        {能畫圖 && 'Svg' in 元件 && <元件.Svg source={單一圖示圖(資料, 44)} alt={資料.說明.join('，')} width={44} height={44} />}
         <Box flexDirection="column">
           <Text bold>{名稱}</Text>
           {開始時間 !== null && 'Client' in 元件 ? (
@@ -1846,7 +1851,7 @@ export const register: Register = on => {
             <Button key={`${哪家}-recent-${任務.id}`} label={`查看任務紀錄：${標題}`} plain onPress={() => void 開啟任務紀錄($, 哪家, 任務)}>
               <Box flexDirection="column">
                 <Box flexDirection="row" alignItems="center" gap="sm" minWidth={0}>
-                  {工作中 && ('Svg' in 元件 ? (
+                  {工作中 && (能畫圖 && 'Svg' in 元件 ? (
                     <元件.Svg key={`${哪家}-spinner`} source={轉圈圖示} alt="工作中" width={轉圈大小} height={轉圈大小} />
                   ) : (
                     <Text size="caption" color={每週色}>●</Text>
