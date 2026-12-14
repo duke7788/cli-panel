@@ -150,6 +150,8 @@ test('面板畫出 Codex 與 agy 卡片、額度，選單會寫回設定檔', as
     return { value: { isSet: true, version: 8 } }
   })
 
+  // 介面語言存成中文：測試裡的 PowerShell 是模擬的，自動偵測會失敗而改用英文
+  mock.store(on, { language: 'zh' })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
 
   // 新對話不自動打開面板，也不啟動 agy（只檢查有沒有安裝）；Codex 紀錄檔讀檔頭（判斷是不是子代理）、尾段、交辦內容各一次
@@ -246,7 +248,7 @@ test('面板畫出 Codex 與 agy 卡片、額度，選單會寫回設定檔', as
   expect(await ui.find({ type: 'Text', text: '更新中…' })).toBeUndefined()
   expect(await ui.findAll({ type: 'Text', text: '更新於 12/7 17:10' })).toHaveLength(2)
   // 兩張卡片都分成額度、近期任務、設定三個小標題區塊
-  for (const 區名 of ['額度', '近期任務', '設定']) expect(await ui.findAll({ type: 'Text', text: 區名 })).toHaveLength(2)
+  for (const 區名 of ['額度', '近期任務', '設定']) expect(await ui.findAll({ type: 'Text', text: new RegExp(`^${區名}$`) })).toHaveLength(2)
   expect(JSON.stringify(await ui.findAll({ type: 'Button' }))).toContain('pane-refresh')
   expect(JSON.stringify(圖示們[0])).toContain('animate')
   expect(JSON.stringify(圖示們).includes('isInteractive')).toBe(false)
@@ -325,7 +327,8 @@ test('面板畫出 Codex 與 agy 卡片、額度，選單會寫回設定檔', as
   await $.ui.select({ plugin: 'cli-panel', key: 'agy-model', value: 'Orchestrator' })
   expect(JSON.parse(agy寫入()?.text ?? '{}').model).toBe('Orchestrator (Neon)')
   await 重開面板()
-  expect(await ui.findAll({ type: 'Select' })).toHaveLength(10)
+  // 兩家共 10 個，加上最上方的語言選單
+  expect(await ui.findAll({ type: 'Select' })).toHaveLength(11)
   // 決策、執行的可選模型與預設來自官方說明頁
   expect(查詢網址).toContain('https://antigravity.google/docs/models/')
   const 協調選單 = JSON.stringify(await ui.findAll({ type: 'Select' }))
@@ -392,6 +395,8 @@ test('Codex 與 agy 都沒安裝：HUD 與面板只顯示提示，也不會去�
     return { value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
 
+  // 介面語言存成中文：測試裡的 PowerShell 是模擬的，自動偵測會失敗而改用英文
+  mock.store(on, { language: 'zh' })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await $.command.run({ command: 'cli-panel', args: '' } as never)
 
@@ -408,9 +413,78 @@ test('Codex 與 agy 都沒安裝：HUD 與面板只顯示提示，也不會去�
 
   const ui = await $.ui.mount({ ...面板, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: /沒有偵測到 Codex 或 Antigravity/ })).toBeDefined()
-  expect(await ui.findAll({ type: 'Select' })).toHaveLength(0)
+  // 只剩最上方的語言選單
+  expect(await ui.findAll({ type: 'Select' })).toHaveLength(1)
   await ui.unmount()
   expect(執行紀錄).toEqual([])
+})
+
+test('介面語言：沒存過時依 Windows 顯示語言，查不到用英文；面板選單切換並存起來', async ($, on) => {
+  on('command.register', () => ({ value: { command: 'cli-panel' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('env.get', () => ({ value: undefined }))
+  on('clock.after', () => ({ value: undefined }))
+  on('clock.every', () => ({ value: undefined }))
+  on('clock.now', () => ({ value: 現在 }))
+  on('fs.exists', () => ({ value: false }))
+  // Windows 顯示語言：依序回 en-US、zh-TW、查詢失敗
+  const 顯示語言們 = ['en-US', 'zh-TW', '']
+  const 查詢指令: string[][] = []
+  on('process.run', (_, e) => {
+    查詢指令.push([...e.argv])
+    const 名稱 = 顯示語言們.shift() ?? ''
+    return { value: { exitCode: 名稱 ? 0 : 1, stdout: `${名稱}\r\n`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  // 存放區自己模擬，才能直接看存了什麼、清掉重測
+  const 存的: Record<string, unknown> = {}
+  on('store.get', (_, e) => ({ value: 存的[e.key] }))
+  on('store.set', (_, e) => {
+    存的[e.key] = e.value
+    return { value: undefined }
+  })
+  const 橫列屬性 = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 6, bodyColumns: 80, scroll: { offset: 0, bodyRows: 6 }, view: {} }
+  const 橫列文字 = async (surface: 'desktop' | 'terminal') => {
+    const 橫列 = await $.ui.mount({ plugin: 'cli-panel', component: 'AbovePrompt', surface, props: 橫列屬性 })
+    const 文字們 = (await 橫列.findAll({ type: 'Text' })).map(項 => 項.text)
+    await 橫列.unmount()
+    return 文字們
+  }
+
+  // en-US：英文，並存起來，下次開新對話不再查
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  expect(查詢指令).toHaveLength(1)
+  expect(查詢指令[0]?.join(' ')).toContain('Get-UICulture')
+  expect(存的.language).toBe('en')
+  const 回覆 = await $.command.run({ command: 'cli-panel', args: '' } as never)
+  expect(JSON.stringify(回覆)).toContain('status bar is now shown')
+  expect(await 橫列文字('desktop')).toContain('Codex or Agy not detected')
+  expect(await 橫列文字('terminal')).toEqual(expect.arrayContaining(['Refresh', 'Settings', 'Close']))
+
+  // 面板：語言選單目前是英文；選繁體中文後畫面跟著換、存起來
+  const ui = await $.ui.mount({ ...面板, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /Codex or Antigravity not detected/ })).toBeDefined()
+  expect(JSON.stringify(await ui.findAll({ type: 'Select' }))).toContain('"label":"Language"')
+  expect(await ui.find({ type: 'Text', text: 'cli-panel settings' })).toBeDefined()
+  await $.ui.select({ plugin: 'cli-panel', key: 'pane-language', value: 'zh' })
+  expect(await ui.find({ type: 'Text', text: /沒有偵測到 Codex 或 Antigravity/ })).toBeDefined()
+  expect(JSON.stringify(await ui.findAll({ type: 'Select' }))).toContain('"label":"語言"')
+  expect(await ui.find({ type: 'Text', text: 'cli-panel 設定' })).toBeDefined()
+  await ui.unmount()
+  expect(存的.language).toBe('zh')
+  expect(await 橫列文字('desktop')).toContain('沒有偵測到 Codex 或 Agy')
+
+  // 存過就沿用，不再查 Windows 顯示語言
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  expect(查詢指令).toHaveLength(1)
+
+  // 沒存過：zh-TW 用中文；查詢失敗用英文
+  delete 存的.language
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  expect(存的.language).toBe('zh')
+  delete 存的.language
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  expect(存的.language).toBe('en')
+  expect(查詢指令).toHaveLength(3)
 })
 
 test('agy 沒有設定檔：問 agy 實際模型，Orchestrator 選單照樣出現', async ($, on) => {
@@ -423,7 +497,7 @@ test('agy 沒有設定檔：問 agy 實際模型，Orchestrator 選單照樣出�
   })
   const 時鐘 = mock.clock(on, { now: 現在 })
   // 上次對話從官方說明頁抓到的決策／執行清單；這次說明頁讀到了卻看不懂（改版）
-  mock.store(on, { orchestratorModels: { planner: ['Gemini 4 Carbon', 'Gemini 4 Neon'], executor: ['Gemini 4 Hydrogen'] } })
+  mock.store(on, { language: 'zh', orchestratorModels: { planner: ['Gemini 4 Carbon', 'Gemini 4 Neon'], executor: ['Gemini 4 Hydrogen'] } })
   on('http.fetch', () => ({ value: { status: 200, ok: true, headers: {}, text: '<html><body>改版了</body></html>' } }))
   // 沒裝 Codex、agy 有裝但沒有 settings.json
   on('fs.exists', (_, e) => ({ value: e.path.endsWith('agy.exe') }))
@@ -469,6 +543,8 @@ test('執行 codex exec 時自動顯示狀態列，其他 codex 指令不會', a
   on('clock.every', () => ({ value: undefined }))
   on('clock.now', () => ({ value: 現在 }))
   on('tool.call', () => ({ result: {} }))
+  // 介面語言存成中文：測試裡的 PowerShell 是模擬的，自動偵測會失敗而改用英文
+  mock.store(on, { language: 'zh' })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   const 屬性 = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 6, bodyColumns: 80, scroll: { offset: 0, bodyRows: 6 }, view: {} }
   const 看狀態列 = async () => {
@@ -495,7 +571,7 @@ test('agy：讀紀錄檔判斷工作中，背景執行也看得到；agy usage �
   })
   const 時鐘 = mock.clock(on, { now: 現在 })
   // 只看 agy
-  mock.store(on, { enabledTools: { codex: false, agy: true } })
+  mock.store(on, { language: 'zh', enabledTools: { codex: false, agy: true } })
   on('fs.exists', () => ({ value: true }))
   const 路徑 = (原始: string) => 原始.replace(/\\/g, '/')
   const 紀錄資料夾 = 'C:/Users/t/.gemini/antigravity-cli/log'
@@ -578,6 +654,8 @@ test('執行 agy -p 時自動顯示狀態列', async ($, on) => {
   on('clock.every', () => ({ value: undefined }))
   on('clock.now', () => ({ value: 現在 }))
   on('tool.call', () => ({ result: {} }))
+  // 介面語言存成中文：測試裡的 PowerShell 是模擬的，自動偵測會失敗而改用英文
+  mock.store(on, { language: 'zh' })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   const 屬性 = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 6, bodyColumns: 80, scroll: { offset: 0, bodyRows: 6 }, view: {} }
   const 看狀態列 = async () => {
@@ -602,7 +680,7 @@ test('側邊面板關掉 Codex：不讀檔、HUD 不顯示；重新打開馬上�
   })
   const 時鐘 = mock.clock(on, { now: 現在 })
   // 上次對話把 Codex 關掉了
-  mock.store(on, { enabledTools: { codex: false, agy: true } })
+  mock.store(on, { language: 'zh', enabledTools: { codex: false, agy: true } })
   on('fs.exists', () => ({ value: true }))
   const 路徑 = (原始: string) => 原始.replace(/\\/g, '/')
   on('fs.list', (_, e) => {
@@ -700,6 +778,8 @@ test('Codex 長任務：開始標記被擠出尾段、修改時間停在建檔�
     return 文字
   }
 
+  // 介面語言存成中文：測試裡的 PowerShell 是模擬的，自動偵測會失敗而改用英文
+  mock.store(on, { language: 'zh' })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await $.command.run({ command: 'cli-panel', args: '' } as never)
   await 時鐘.settle()
@@ -795,6 +875,8 @@ test('Codex 子代理有回合在跑時，經過時間仍從主任務開始算�
   on('fs.stat', () => ({ value: { kind: 'file', size: 舊任務.length, mtimeMs: 現在, isLink: false, version: 1 } }))
   const 橫列屬性 = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 6, bodyColumns: 80, scroll: { offset: 0, bodyRows: 6 }, view: {} }
 
+  // 介面語言存成中文：測試裡的 PowerShell 是模擬的，自動偵測會失敗而改用英文
+  mock.store(on, { language: 'zh' })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await $.command.run({ command: 'cli-panel', args: '' } as never)
   await 時鐘.settle()
@@ -896,6 +978,8 @@ test('Codex 額度向官方查，只採用比官方晚寫入的對話紀錄額�
   }
 
   // 開新對話只讀檔，不查額度
+  // 介面語言存成中文：測試裡的 PowerShell 是模擬的，自動偵測會失敗而改用英文
+  mock.store(on, { language: 'zh' })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   expect(查詢腳本).toHaveLength(0)
 
@@ -938,7 +1022,7 @@ test('模型清單讀不到：設定檔的模型與額度照樣顯示，錯誤�
   })
   const 時鐘 = mock.clock(on, { now: 現在 })
   // 只看 Codex
-  mock.store(on, { enabledTools: { codex: true, agy: false } })
+  mock.store(on, { language: 'zh', enabledTools: { codex: true, agy: false } })
   on('fs.exists', () => ({ value: true }))
   const 路徑 = (原始: string) => 原始.replace(/\\/g, '/')
   const 閒置紀錄 = '{"timestamp":"2026-12-06T01:35:00.000Z","type":"event_msg","payload":{"type":"token_count"}}'
@@ -1054,6 +1138,8 @@ test('版本：Codex 有新版時顯示更新按鈕，按下用 npm 更新後顯
     return { 文字, 按鈕 }
   }
 
+  // 介面語言存成中文：測試裡的 PowerShell 是模擬的，自動偵測會失敗而改用英文
+  mock.store(on, { language: 'zh' })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await $.command.run({ command: 'cli-panel', args: '' } as never)
   await 時鐘.settle()

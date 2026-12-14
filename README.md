@@ -4,7 +4,9 @@
 
 A Claude Code mod that shows a usage status bar with ring gauges for Codex (GPT) and Antigravity (agy) above the input box. Its side panel shows each tool's work status and usage, and lets you switch the model and reasoning effort for both, as well as Antigravity's Orchestrator decision / execution models.
 
-> The interface is currently available in Traditional Chinese only. The screenshot captions below explain what each part means.
+> Designed mainly for the Claude desktop app. It also works in Claude Code in a terminal, with a simpler look (see Features).
+>
+> The interface is available in English and Traditional Chinese. The screenshots below show the Chinese interface; the captions explain what each part means.
 
 ## Screenshots
 
@@ -26,7 +28,7 @@ The task log (任務紀錄) opened by clicking a recent task:
 ## Features
 
 - Shows only what is installed: Codex appears when `~/.codex` exists, and Antigravity appears when `%LOCALAPPDATA%\agy\bin\agy.exe` exists.
-- Each tool has an enable switch (使用) in the side panel. A disabled tool is not checked: no files are read and no programs are run. The setting is kept for later conversations.
+- Each tool has an enable switch (Enabled) in the side panel. A disabled tool is not checked: no files are read and no programs are run. The setting is kept for later conversations.
 - Type `/cli-panel` to bring up the status bar. It also appears automatically when Claude runs `codex exec` or `agy -p`.
 - While a tool is working, the elapsed minutes:seconds are shown. This is read from each tool's log files, so runs in the background, in a terminal or in other conversations are visible too. Subagents spawned by Codex are not timed separately; timing always counts from the start of the main task. If a Codex task is stopped midway and its log never records an end, it is shown as stopped as soon as no `codex.exe` process is found (within about 5 seconds), instead of waiting 30 minutes.
 - In the side panel, each tool's card is split into four sections in order: status, usage, recent tasks and settings. Recent tasks lists the latest 3: the first line of the prompt, the start time and the duration (or "working").
@@ -37,7 +39,8 @@ The task log (任務紀錄) opened by clicking a recent task:
 - Each card shows the tool's version. When a newer Codex is available, an "Update to x.y.z" button appears and updates it with `npm install -g @openai/codex@latest` (unavailable while Codex is working). Antigravity updates itself in the background, so only its version is shown. The latest versions are checked on npm when the status bar opens or ↻ is pressed.
 - Checking usage and status only reads files and never writes them. Only switching the model or reasoning effort in the side panel writes to `~/.codex/config.toml` or `~/.gemini/antigravity-cli/settings.json`, and the previous version is first backed up as a `.bak-cli-panel` file in the same folder.
 - Windows only for now: Antigravity detection and Codex usage queries depend on Windows paths and PowerShell.
-- Works in both the desktop app and the terminal. The terminal cannot draw images, so the rings become usage text and the status bar buttons read 重整 / 設定 / 關閉 (Refresh / Settings / Close).
+- Interface language: English or Traditional Chinese. On first use it follows the Windows display language (Chinese when it is Chinese, English otherwise or when it cannot be read). The Language menu in the "cli-panel settings" card at the bottom of the side panel switches it, and the choice is kept for later conversations.
+- Designed mainly for the desktop app. It also works in the terminal: the terminal cannot draw images, so the rings become usage text and the status bar buttons read Refresh / Settings / Close.
 
 ## Installation
 

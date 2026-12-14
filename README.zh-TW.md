@@ -4,6 +4,8 @@
 
 Claude Code 的 mod：在輸入框上方顯示 Codex（GPT）與 Antigravity（agy）的額度圓環狀態列，側邊面板可查看工作狀態與額度，並切換兩家的模型、推理深度，以及 Antigravity 的 Orchestrator 決策／執行模型。
 
+> 主要針對 Claude 桌面版設計；在終端機的 Claude Code 也能使用，但畫面較簡化（見「功能」）。
+
 ## 畫面
 
 輸入框上方的狀態列：
@@ -35,7 +37,8 @@ Claude Code 的 mod：在輸入框上方顯示 Codex（GPT）與 Antigravity（a
 - 卡片顯示兩家的版本：Codex 有新版時出現「更新到 x.y.z」按鈕，用 `npm install -g @openai/codex@latest` 更新（Codex 工作中不能按）；Antigravity 會自己在背景更新，只顯示版本。最新版本在打開狀態列、按 ↻ 時向 npm 查詢。
 - 查詢額度與狀態時只讀不寫；在側邊面板切換模型或推理深度時，才會寫入 `~/.codex/config.toml` 或 `~/.gemini/antigravity-cli/settings.json`，寫入前會把上一版備份成同資料夾的 `.bak-cli-panel` 檔。
 - 目前只支援 Windows：Antigravity 的偵測與 Codex 的額度查詢都依賴 Windows 的路徑與 PowerShell。
-- 桌面版與終端機都能使用：終端機畫不出圖形，圓環改成額度文字，狀態列的按鈕改成「重整 設定 關閉」。
+- 介面有繁體中文與英文：第一次使用時依 Windows 的顯示語言決定（中文就用中文，其他語言或讀不到時用英文），側邊面板最下方「cli-panel 設定」卡片裡的「語言」選單可以切換，設定會保留到之後的對話。
+- 主要針對桌面版設計，終端機也能使用：終端機畫不出圖形，圓環改成額度文字，狀態列的按鈕改成「重整 設定 關閉」。
 
 ## 安裝
 

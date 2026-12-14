@@ -109,6 +109,9 @@ export type PanelVersion = {
 // 側邊面板的使用開關；關掉的那一家不檢查、不讀檔、不跑程式，HUD 也不顯示。另存一份在 $.store，下次對話沿用
 export type EnabledTools = { codex: boolean; agy: boolean }
 
+// 介面語言：第一次依 Windows 顯示語言決定（中文以外都用英文），面板上可切換，另存一份在 $.store 沿用
+export type UiLanguage = 'zh' | 'en'
+
 declare module 'claude-code' {
   interface PluginState {
     'cli-panel': {
@@ -123,6 +126,7 @@ declare module 'claude-code' {
       // 正在用 npm 更新 Codex，面板顯示「更新中…」、不再顯示更新按鈕
       isUpdatingCodex: boolean
       panelVersion: PanelVersion
+      language: UiLanguage
     }
   }
 }

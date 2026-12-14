@@ -1,10 +1,20 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
 
-import type { AgyQuota, AgySnapshot, CodexSnapshot, EnabledTools, LiveStatus, ModelOption, PanelVersion, QuotaWindow, RecentTask, TaskRecord } from '../types'
+import type { AgyQuota, AgySnapshot, CodexSnapshot, EnabledTools, LiveStatus, ModelOption, PanelVersion, QuotaWindow, RecentTask, TaskRecord, UiLanguage } from '../types'
+
+// 介面語言：畫面讀 atom（切換時跟著重畫）；提示與錯誤訊息等畫面以外的文字讀 目前語言，開場、切換與每次繪製時同步
+const 語言 = atom({ plugin: 'cli-panel', key: 'language' } as const, 'zh' as UiLanguage)
+const 語言存放鍵 = 'language'
+let 目前語言: UiLanguage = 'zh'
+
+// 中英並排寫在用到的地方，依目前語言挑一個
+export function 中英(中文: string, 英文: string): string {
+  return 目前語言 === 'en' ? 英文 : 中文
+}
 
 const 面板 = 'cli-panel'
-const 面板標題 = 'CLI 狀態'
+const 面板標題 = () => 中英('CLI 狀態', 'CLI Status')
 
 // config.toml 沒寫模型或推理深度時的顯示字樣，也是面板選單裡「Codex 預設」那一項的值
 const Codex預設 = '（預設）'
@@ -141,10 +151,10 @@ export function GPT圖示資料(codex: CodexSnapshot): 圖示資料 {
 
   const 說明: string[] = []
   // 說明不放經過時間：說明是圖示的屬性，每秒變動會讓桌面版重新載入圖示、LOGO 閃爍；時間只顯示在旁邊的文字
-  if (codex.isWorking) 說明.push('Codex 工作中')
-  else 說明.push('Codex 閒置')
-  if (五小時剩餘 !== null) 說明.push(`5 小時額度剩 ${五小時剩餘}%`)
-  if (每週剩餘 !== null) 說明.push(`每週額度剩 ${每週剩餘}%`)
+  if (codex.isWorking) 說明.push(中英('Codex 工作中', 'Codex working'))
+  else 說明.push(中英('Codex 閒置', 'Codex idle'))
+  if (五小時剩餘 !== null) 說明.push(中英(`5 小時額度剩 ${五小時剩餘}%`, `5h ${五小時剩餘}% left`))
+  if (每週剩餘 !== null) 說明.push(中英(`每週額度剩 ${每週剩餘}%`, `weekly ${每週剩餘}% left`))
 
   return {
     圓環: 五小時 ? 弧線(上半圈, 五小時剩餘, 五小時色) + 弧線(下半圈, 每週剩餘, 每週色) : 整圈(每週剩餘, 每週色),
@@ -161,9 +171,9 @@ export function AGY圖示資料(agy: AgySnapshot): 圖示資料 {
   const 工作中 = agy.isWorking
 
   // 說明不放經過時間，理由同 GPT
-  const 說明 = [工作中 ? 'Antigravity 工作中' : 'Antigravity 閒置']
-  if (五小時剩餘 !== null) 說明.push(`Gemini 5 小時額度剩 ${五小時剩餘}%`)
-  if (每週剩餘 !== null) 說明.push(`Gemini 每週額度剩 ${每週剩餘}%`)
+  const 說明 = [工作中 ? 中英('Antigravity 工作中', 'Antigravity working') : 中英('Antigravity 閒置', 'Antigravity idle')]
+  if (五小時剩餘 !== null) 說明.push(中英(`Gemini 5 小時額度剩 ${五小時剩餘}%`, `Gemini 5h ${五小時剩餘}% left`))
+  if (每週剩餘 !== null) 說明.push(中英(`Gemini 每週額度剩 ${每週剩餘}%`, `Gemini weekly ${每週剩餘}% left`))
 
   return {
     圓環: 弧線(上半圈, 五小時剩餘, 五小時色) + 弧線(下半圈, 每週剩餘, 每週色),
@@ -206,6 +216,7 @@ export function 單一圖示圖(資料: 圖示資料, 大小: number): string {
 // Codex 的代號改成和 agy 標籤一樣的寫法：去掉 -、每個英文字首字大寫，gpt 寫成 GPT，xhigh 寫成 XHigh
 // 例：gpt-6.2-sol → GPT 6.2 Sol，ultra → Ultra
 export function Codex顯示名稱(代號: string): string {
+  if (代號 === Codex預設) return 中英(Codex預設, '(default)')
   const 各詞 = 代號.split('-')
   for (let i = 0; i < 各詞.length; i++) {
     const 詞 = 各詞[i] ?? ''
@@ -226,21 +237,21 @@ export function 左側段落們(codex: CodexSnapshot, agy: AgySnapshot): 左側�
 
   if (codex.isInstalled) {
     if (codex.isWorking) {
-      段落.push({ 種類: 'GPT', 主文字: 'Codex 工作中', 副文字: '', 工作中: true, 開始時間: codex.startedAt })
+      段落.push({ 種類: 'GPT', 主文字: 中英('Codex 工作中', 'Codex working'), 副文字: '', 工作中: true, 開始時間: codex.startedAt })
     } else {
       // 快速模式開著時接在推理深度後面
       const 深度 = Codex顯示名稱(codex.effort)
-      段落.push({ 種類: 'GPT', 主文字: Codex顯示名稱(codex.model), 副文字: codex.isFast ? `${深度} · 快速` : 深度, 工作中: false })
+      段落.push({ 種類: 'GPT', 主文字: Codex顯示名稱(codex.model), 副文字: codex.isFast ? `${深度} · ${中英('快速', 'Fast')}` : 深度, 工作中: false })
     }
   }
 
   if (agy.isInstalled) {
     if (agy.isWorking) {
-      段落.push({ 種類: 'AGY', 主文字: 'Agy 工作中', 副文字: '', 工作中: true, 開始時間: agy.startedAt })
+      段落.push({ 種類: 'AGY', 主文字: 中英('Agy 工作中', 'Agy working'), 副文字: '', 工作中: true, 開始時間: agy.startedAt })
     } else {
       // 沒設定模型時用 agy 回報的實際模型；也沒問到時至少標示用的是官方預設
       const 目前 = 拆解agy模型(agy.model || agy.defaultModel)
-      段落.push({ 種類: 'AGY', 主文字: 目前.模型 || '官方預設模型', 副文字: 目前.深度, 工作中: false })
+      段落.push({ 種類: 'AGY', 主文字: 目前.模型 || 中英('官方預設模型', 'Default model'), 副文字: 目前.深度, 工作中: false })
     }
   }
 
@@ -263,7 +274,7 @@ export function 讀取頂層設定(設定文字: string, 鍵: string): string | 
 
 // 值為 null 時刪除該行
 export function 改寫頂層設定(設定文字: string, 鍵: string, 值: string | null): string {
-  if (值 !== null && !/^[\w.-]+$/.test(值)) throw new Error(`不接受的設定值：${值}`)
+  if (值 !== null && !/^[\w.-]+$/.test(值)) throw new Error(`${中英('不接受的設定值：', 'Value not accepted: ')}${值}`)
   const [頂層, 其餘] = 切出頂層(設定文字)
   const 該行 = new RegExp(`^${鍵}\\s*=.*(\\r?\\n)?`, 'm')
   const 換行 = 設定文字.includes('\r\n') ? '\r\n' : '\n'
@@ -395,7 +406,7 @@ function 找出交辦全文(檔頭: string): string {
 export function 解析任務紀錄(全文: string): { 交辦內容: string; 進度: { at: number; text: string }[]; 修改檔案: string[]; 指令數: number } {
   // 交辦內容太長時截斷，面板才不會拉得太長
   let 交辦內容 = 找出交辦全文(全文)
-  if (交辦內容.length > 4000) 交辦內容 = 交辦內容.slice(0, 4000) + '\n…（以下省略）'
+  if (交辦內容.length > 4000) 交辦內容 = 交辦內容.slice(0, 4000) + 中英('\n…（以下省略）', '\n… (truncated)')
 
   const 進度: { at: number; text: string }[] = []
   const 修改檔案: string[] = []
@@ -473,9 +484,9 @@ const Codex額度查詢腳本 = [
 // 把 account/rateLimits/read 的回應換成額度視窗；primary 與 secondary 都收：Plus 是 5 小時＋每週，Pro 只有每週
 export function 解析Codex額度回應(輸出: string): QuotaWindow[] {
   const 回應行 = 輸出.split(/\r?\n/).find(行 => 行.startsWith('{"id":2,'))
-  if (!回應行) throw new Error('codex app-server 沒有回傳額度')
+  if (!回應行) throw new Error(中英('codex app-server 沒有回傳額度', 'codex app-server returned no usage'))
   const 回應 = JSON.parse(回應行)
-  if (回應.error) throw new Error(`Codex 額度查詢失敗：${回應.error.message ?? JSON.stringify(回應.error)}`)
+  if (回應.error) throw new Error(`${中英('Codex 額度查詢失敗：', 'Codex usage query failed: ')}${回應.error.message ?? JSON.stringify(回應.error)}`)
 
   const 額度資料 = 回應.result?.rateLimits
   const 視窗: QuotaWindow[] = []
@@ -580,12 +591,12 @@ async function 輪詢($: EngineInterface, 完整: boolean, 查額度 = 完整): 
           快速模式: 讀取頂層設定(設定文字, 'service_tier') === 'priority',
         }
       } catch (錯誤) {
-        讀取錯誤 = `讀不到 config.toml：${錯誤 instanceof Error ? 錯誤.message : String(錯誤)}`
+        讀取錯誤 = `${中英('讀不到 config.toml：', 'Cannot read config.toml: ')}${錯誤 instanceof Error ? 錯誤.message : String(錯誤)}`
       }
       try {
         模型清單 = await 讀取模型清單($, 資料夾)
       } catch (錯誤) {
-        讀取錯誤 = `讀不到模型清單：${錯誤 instanceof Error ? 錯誤.message : String(錯誤)}`
+        讀取錯誤 = `${中英('讀不到模型清單：', 'Cannot read the model list: ')}${錯誤 instanceof Error ? 錯誤.message : String(錯誤)}`
       }
     }
 
@@ -755,7 +766,7 @@ async function 輪詢($: EngineInterface, 完整: boolean, 查額度 = 完整): 
         })
         查到額度 = 解析Codex額度回應(結果.stdout)
       } catch (錯誤) {
-        await $.ui.toast(`Codex 額度沒有更新：${錯誤 instanceof Error ? 錯誤.message : String(錯誤)}`)
+        await $.ui.toast(`${中英('Codex 額度沒有更新：', 'Codex usage was not updated: ')}${錯誤 instanceof Error ? 錯誤.message : String(錯誤)}`)
       }
     }
 
@@ -830,10 +841,10 @@ async function 寫入設定($: EngineInterface, 變更: { 鍵: string; 值: stri
     if (version === undefined) await $.fs.write(設定路徑, 設定文字)
     else await $.fs.write(設定路徑, 設定文字, { ifVersion: version })
 
-    await $.ui.toast('Codex 設定已更新，新對話開始套用')
+    await $.ui.toast(中英('Codex 設定已更新，新對話開始套用', 'Codex settings updated; they apply from the next conversation'))
   } catch (錯誤) {
     const 訊息 = 錯誤 instanceof Error ? 錯誤.message : String(錯誤)
-    await $.ui.toast(`Codex 設定沒有寫入：${訊息}`)
+    await $.ui.toast(`${中英('Codex 設定沒有寫入：', 'Codex settings were not saved: ')}${訊息}`)
   }
   // 重讀設定檔，狀態列與選單才會換成新值；不查額度
   await 輪詢($, true, false)
@@ -886,7 +897,7 @@ const Codex更新腳本 = [
 async function 更新Codex($: EngineInterface): Promise<void> {
   if (await read($, 更新Codex中)) return
   if ((await read($, 快照)).isWorking) {
-    await $.ui.toast('Codex 正在工作，等任務結束再更新')
+    await $.ui.toast(中英('Codex 正在工作，等任務結束再更新', 'Codex is working; update after the task ends'))
     return
   }
   await update($, 更新Codex中, () => true)
@@ -898,14 +909,14 @@ async function 更新Codex($: EngineInterface): Promise<void> {
     if (結果.exitCode !== 0) {
       // npm 的錯誤訊息很長，只留最後幾行
       const 訊息 = (結果.stderr.trim() || 結果.stdout.trim()).split(/\r?\n/).slice(-3).join(' ')
-      await $.ui.toast(`Codex 沒有更新成功：${訊息 || `npm 結束代碼 ${結果.exitCode}`}`)
+      await $.ui.toast(`${中英('Codex 沒有更新成功：', 'Codex update failed: ')}${訊息 || `${中英('npm 結束代碼', 'npm exit code')} ${結果.exitCode}`}`)
     } else {
       // 重讀版本與設定；不查額度
       await 輪詢($, true, false)
-      await $.ui.toast(`Codex 已更新到 ${(await read($, 快照)).version}`)
+      await $.ui.toast(`${中英('Codex 已更新到', 'Codex updated to')} ${(await read($, 快照)).version}`)
     }
   } catch (錯誤) {
-    await $.ui.toast(`Codex 沒有更新成功：${錯誤 instanceof Error ? 錯誤.message : String(錯誤)}`)
+    await $.ui.toast(`${中英('Codex 沒有更新成功：', 'Codex update failed: ')}${錯誤 instanceof Error ? 錯誤.message : String(錯誤)}`)
   } finally {
     await update($, 更新Codex中, () => false)
   }
@@ -963,12 +974,13 @@ async function 更新面板($: EngineInterface): Promise<void> {
   try {
     // 指令的錯誤訊息很長，只留最後幾行
     const 錯誤摘要 = (結果: { exitCode: number; stdout: string; stderr: string }, 名稱: string) =>
-      (結果.stderr.trim() || 結果.stdout.trim()).split(/\r?\n/).slice(-3).join(' ') || `${名稱} 結束代碼 ${結果.exitCode}`
+      (結果.stderr.trim() || 結果.stdout.trim()).split(/\r?\n/).slice(-3).join(' ') || `${名稱} ${中英('結束代碼', 'exit code')} ${結果.exitCode}`
+    const 更新失敗 = 中英('cli-panel 沒有更新成功：', 'cli-panel update failed: ')
 
     if ((await read($, 面板版本)).isGit) {
       const 拉取 = await $.process.run(['git', '-C', $.plugin.root, 'pull', '--ff-only'], { timeoutMs: 120000 })
       if (拉取.exitCode !== 0) {
-        await $.ui.toast(`cli-panel 沒有更新成功：${錯誤摘要(拉取, 'git')}`)
+        await $.ui.toast(`${更新失敗}${錯誤摘要(拉取, 'git')}`)
         return
       }
     }
@@ -980,19 +992,23 @@ async function 更新面板($: EngineInterface): Promise<void> {
       timeoutMs: 300000,
     })
     if (結果.exitCode === 找不到Claude代碼) {
-      await $.ui.toast('cli-panel 沒有更新成功：找不到 claude 程式，請在終端機執行 claude plugin update cli-panel@local-mods')
+      await $.ui.toast(
+        更新失敗 +
+          中英('找不到 claude 程式，請在終端機執行 claude plugin update cli-panel@local-mods', 'cannot find the claude program; run claude plugin update cli-panel@local-mods in a terminal'),
+      )
       return
     }
     if (結果.exitCode !== 0) {
-      await $.ui.toast(`cli-panel 沒有更新成功：${錯誤摘要(結果, 'claude plugin update')}`)
+      await $.ui.toast(`${更新失敗}${錯誤摘要(結果, 'claude plugin update')}`)
       return
     }
 
     // 從 GitHub 安裝的，新版放在另一個資料夾，重新載入前讀不到新的 plugin.json，直接顯示成 GitHub 上的版本
     await update($, 面板版本, 舊 => ({ ...舊, version: 舊.latestVersion || 舊.version }))
-    await $.ui.toast(`cli-panel 已更新到 ${(await read($, 面板版本)).version}，執行 /reload-plugins 或開新對話後套用`)
+    const 新版本 = (await read($, 面板版本)).version
+    await $.ui.toast(中英(`cli-panel 已更新到 ${新版本}，執行 /reload-plugins 或開新對話後套用`, `cli-panel updated to ${新版本}; run /reload-plugins or start a new conversation to apply it`))
   } catch (錯誤) {
-    await $.ui.toast(`cli-panel 沒有更新成功：${錯誤 instanceof Error ? 錯誤.message : String(錯誤)}`)
+    await $.ui.toast(`${中英('cli-panel 沒有更新成功：', 'cli-panel update failed: ')}${錯誤 instanceof Error ? 錯誤.message : String(錯誤)}`)
   } finally {
     await update($, 面板版本, 舊 => ({ ...舊, isUpdating: false }))
   }
@@ -1070,9 +1086,9 @@ async function 讀取agy狀態($: EngineInterface): Promise<void> {
     )
 
     const 結果 = await $.process.run([執行檔, 'usage'], { timeoutMs: 30000 })
-    if (結果.exitCode !== 0) throw new Error(結果.stderr.trim() || `agy usage 結束代碼 ${結果.exitCode}`)
+    if (結果.exitCode !== 0) throw new Error(結果.stderr.trim() || `agy usage ${中英('結束代碼', 'exit code')} ${結果.exitCode}`)
     const 額度 = 解析agy額度(結果.stdout)
-    if (!額度.length) throw new Error('看不懂 agy usage 的輸出')
+    if (!額度.length) throw new Error(中英('看不懂 agy usage 的輸出', 'Cannot parse the output of agy usage'))
 
     // 沒設定模型時問 agy 實際用哪個，推理深度選單才知道要列什麼；結果不影響額度顯示
     // 每次載入 mod 只問一次、不永久沿用：agy 更新後預設模型可能換了
@@ -1107,13 +1123,13 @@ async function 讀取agy模型清單($: EngineInterface): Promise<void> {
     const 執行檔 = await 取得agy執行檔($)
     if (!(await $.fs.exists(執行檔))) return
     const 結果 = await $.process.run([執行檔, 'models'], { timeoutMs: 30000 })
-    if (結果.exitCode !== 0) throw new Error(結果.stderr.trim() || `agy models 結束代碼 ${結果.exitCode}`)
+    if (結果.exitCode !== 0) throw new Error(結果.stderr.trim() || `agy models ${中英('結束代碼', 'exit code')} ${結果.exitCode}`)
     const 清單: string[] = []
     for (const 行 of 結果.stdout.split(/\r?\n/)) {
       const 標籤 = (行.split('\t')[1] ?? '').trim()
       if (標籤) 清單.push(標籤)
     }
-    if (!清單.length) throw new Error('看不懂 agy models 的輸出')
+    if (!清單.length) throw new Error(中英('看不懂 agy models 的輸出', 'Cannot parse the output of agy models'))
     await update($, agy快照, 舊 => (JSON.stringify(舊.models) === JSON.stringify(清單) ? 舊 : { ...舊, models: 清單 }))
 
     // 版本：agy --version 只印一行版本號（約 0.3 秒）；agy 會自己在背景更新，這裡只顯示
@@ -1162,8 +1178,8 @@ export function 挑選agy標籤(清單: string[], 模型: string, 想要深度: 
 
 // Orchestrator 的決策、執行兩個角色；可選模型從官方模型說明頁抓（解析協調模型）
 const 協調角色 = {
-  planner: { 名稱: '決策' },
-  executor: { 名稱: '執行' },
+  planner: { 名稱: () => 中英('決策', 'Planner') },
+  executor: { 名稱: () => 中英('執行', 'Executor') },
 } as const
 
 // 官方模型說明頁（antigravity.google/docs/models/）的 Orchestrator 表格：
@@ -1222,11 +1238,11 @@ async function 寫入agy設定($: EngineInterface, 鍵: 'model' | 'planner' | 'e
     else await $.fs.write(設定路徑, 文字, { ifVersion: 版本 })
 
     await update($, agy快照, 舊 => ({ ...舊, [鍵]: 標籤 }))
-    const 項目 = 鍵 === 'model' ? '預設模型' : `${協調角色[鍵].名稱}模型`
-    await $.ui.toast(`Antigravity ${項目}已更新，下次執行就會套用`)
+    const 項目 = 鍵 === 'model' ? 中英('預設模型', 'default model') : 中英(`${協調角色[鍵].名稱()}模型`, `${協調角色[鍵].名稱().toLowerCase()} model`)
+    await $.ui.toast(中英(`Antigravity ${項目}已更新，下次執行就會套用`, `Antigravity ${項目} updated; it applies on the next run`))
   } catch (錯誤) {
     const 訊息 = 錯誤 instanceof Error ? 錯誤.message : String(錯誤)
-    await $.ui.toast(`Antigravity 設定沒有寫入：${訊息}`)
+    await $.ui.toast(`${中英('Antigravity 設定沒有寫入：', 'Antigravity settings were not saved: ')}${訊息}`)
   }
 }
 
@@ -1436,6 +1452,29 @@ async function 偵測agy安裝($: EngineInterface): Promise<void> {
   await update($, agy快照, 舊 => (舊.isInstalled === 有裝 ? 舊 : { ...舊, isInstalled: 有裝 }))
 }
 
+// Windows 顯示語言是中文就用中文，其他語言與查不到時都用英文
+// shortcut: 只支援 Windows（靠 powershell.exe），和額度查詢相同
+async function 偵測語言($: EngineInterface): Promise<UiLanguage> {
+  try {
+    const 結果 = await $.process.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', '(Get-UICulture).Name'], { timeoutMs: 10000 })
+    if (/^zh(-|$)/i.test(結果.stdout.trim())) return 'zh'
+  } catch {
+    // 查不到就用英文
+  }
+  return 'en'
+}
+
+// 面板的語言選單：存到 $.store 讓下次對話沿用
+async function 設定語言($: EngineInterface, 新語言: UiLanguage): Promise<void> {
+  目前語言 = 新語言
+  await update($, 語言, () => 目前語言)
+  try {
+    await $.store.set(語言存放鍵, 目前語言)
+  } catch {
+    await $.ui.toast(中英('語言已切換，但沒有存下來，下次對話會重新偵測', 'Language switched, but not saved; the next conversation detects it again'))
+  }
+}
+
 // 側邊面板切換開關：存到 $.store 讓下次對話沿用；重新打開時馬上讀一次，不用等定時檢查
 async function 切換使用($: EngineInterface, 哪家: 'codex' | 'agy', 開: boolean): Promise<void> {
   const 新 = { ...(await read($, 啟用)), [哪家]: 開 }
@@ -1443,7 +1482,7 @@ async function 切換使用($: EngineInterface, 哪家: 'codex' | 'agy', 開: bo
   try {
     await $.store.set(開關存放鍵, 新)
   } catch {
-    await $.ui.toast('開關已套用，但沒有存下來，下次對話會回到預設')
+    await $.ui.toast(中英('開關已套用，但沒有存下來，下次對話會回到預設', 'Applied, but not saved; the next conversation goes back to the default'))
   }
   if (!開) return
 
@@ -1527,7 +1566,7 @@ async function 開啟任務紀錄($: EngineInterface, 哪家: 'codex' | 'agy', �
     commandCount: 0,
     error: null,
   }))
-  await $.ui.open({ id: 紀錄面板, title: 哪家 === 'codex' ? 'Codex 任務紀錄' : 'Antigravity 任務紀錄', focus: true })
+  await $.ui.open({ id: 紀錄面板, title: `${哪家 === 'codex' ? 'Codex' : 'Antigravity'} ${中英('任務紀錄', 'task log')}`, focus: true })
   if (哪家 !== 'codex') return
 
   let 結果: Partial<TaskRecord>
@@ -1542,7 +1581,7 @@ async function 開啟任務紀錄($: EngineInterface, 哪家: 'codex' | 'agy', �
     const 整理 = 解析任務紀錄(全文)
     結果 = { prompt: 整理.交辦內容, messages: 整理.進度, files: 整理.修改檔案, commandCount: 整理.指令數 }
   } catch (錯誤) {
-    結果 = { error: `讀不到紀錄檔：${錯誤 instanceof Error ? 錯誤.message : String(錯誤)}` }
+    結果 = { error: `${中英('讀不到紀錄檔：', 'Cannot read the log file: ')}${錯誤 instanceof Error ? 錯誤.message : String(錯誤)}` }
   }
   // 讀檔期間又點了別筆任務，就不蓋掉
   await update($, 任務紀錄, 舊 => (舊 && 舊.task.id === 任務.id ? { ...舊, ...結果, isLoading: false } : 舊))
@@ -1562,31 +1601,55 @@ function 月日時分(毫秒: number): string {
   return `${時間.getMonth() + 1}/${時間.getDate()} ${時分(毫秒)}`
 }
 
-// 近期任務的用時：45 秒、8 分 53 秒、1 小時 5 分
+// 近期任務的用時：45 秒、8 分 53 秒、1 小時 5 分（英文 45s、8m 53s、1h 5m）
 function 用時文字(毫秒: number): string {
   const 秒數 = Math.round(毫秒 / 1000)
-  if (秒數 < 60) return `${秒數} 秒`
+  if (秒數 < 60) return 中英(`${秒數} 秒`, `${秒數}s`)
   const 分 = Math.floor(秒數 / 60)
-  if (分 < 60) return `${分} 分 ${秒數 % 60} 秒`
-  return `${Math.floor(分 / 60)} 小時 ${分 % 60} 分`
+  if (分 < 60) return 中英(`${分} 分 ${秒數 % 60} 秒`, `${分}m ${秒數 % 60}s`)
+  return 中英(`${Math.floor(分 / 60)} 小時 ${分 % 60} 分`, `${Math.floor(分 / 60)}h ${分 % 60}m`)
 }
 
 // 額度長條的名稱：5 小時、每週
 function 週期名稱(分鐘: number | null): string {
-  if (分鐘 === null) return '額度'
-  if (分鐘 === 10080) return '每週'
-  if (分鐘 % 1440 === 0) return `${分鐘 / 1440} 天`
-  if (分鐘 % 60 === 0) return `${分鐘 / 60} 小時`
-  return `${分鐘} 分鐘`
+  if (分鐘 === null) return 中英('額度', 'Usage')
+  if (分鐘 === 10080) return 中英('每週', 'Weekly')
+  if (分鐘 % 1440 === 0) return 中英(`${分鐘 / 1440} 天`, `${分鐘 / 1440}d`)
+  if (分鐘 % 60 === 0) return 中英(`${分鐘 / 60} 小時`, `${分鐘 / 60}h`)
+  return 中英(`${分鐘} 分鐘`, `${分鐘}m`)
+}
+
+// agy 額度的名稱是解析時寫進資料的中文（Gemini 5 小時、Claude / GPT 每週），顯示時才換成英文
+function agy額度名稱(名稱: string): string {
+  return 中英(名稱, 名稱.replace('5 小時', '5h').replace('每週', 'Weekly'))
 }
 
 // ===== 註冊 =====
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
+    // 介面語言：存過就沿用；沒存過依 Windows 顯示語言決定並存起來，之後的對話不用再查
+    let 存的語言: unknown
+    try {
+      存的語言 = await $.store.get(語言存放鍵)
+    } catch {
+      // 存放區無法使用：重新偵測
+    }
+    if (存的語言 === 'zh' || 存的語言 === 'en') {
+      目前語言 = 存的語言
+    } else {
+      目前語言 = await 偵測語言($)
+      try {
+        await $.store.set(語言存放鍵, 目前語言)
+      } catch {
+        // 存不下來就下次再偵測
+      }
+    }
+    await update($, 語言, () => 目前語言)
+
     await $.command.register({
       name: 'cli-panel',
-      description: '顯示 Codex 與 Antigravity 狀態列',
+      description: 中英('顯示 Codex 與 Antigravity 狀態列', 'Show the Codex and Antigravity status bar'),
     })
 
     // 先讀回上次的使用開關，讀不到（沒存過或存放區無法使用）就兩家都開
@@ -1644,7 +1707,7 @@ export const register: Register = on => {
 
   on('command.run', { command: 'cli-panel' }, async $ => {
     await 切換橫列($, true)
-    return { text: 'Codex 與 Antigravity 狀態列已顯示在輸入框上方。' }
+    return { text: 中英('Codex 與 Antigravity 狀態列已顯示在輸入框上方。', 'The Codex and Antigravity status bar is now shown above the prompt.') }
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
@@ -1655,6 +1718,8 @@ export const register: Register = on => {
     const { Box, Text, Button } = 元件
     // 元件表會補齊所有元件名稱，終端機的 Svg 畫成空白，不能用 'Svg' in 元件 判斷
     const 能畫圖 = e.surface !== 'terminal'
+    // 讀語言讓切換時跟著重畫，也同步給畫面裡呼叫的 中英()
+    目前語言 = await read($, 語言)
     // 側邊面板關掉的那一家當成沒安裝，不畫
     const 開關 = await read($, 啟用)
     const 讀到的Codex = await read($, 快照)
@@ -1668,7 +1733,10 @@ export const register: Register = on => {
     if (狀態.isInstalled) 額度說明.push(...GPT圖示資料(狀態).說明)
     if (agy.isInstalled) 額度說明.push(...AGY圖示資料(agy).說明)
     const 段落們 = 左側段落們(狀態, agy)
-    const 空白提示 = !開關.codex && !開關.agy ? 'Codex 與 Agy 都已在側邊面板關閉' : '沒有偵測到 Codex 或 Agy'
+    const 空白提示 =
+      !開關.codex && !開關.agy
+        ? 中英('Codex 與 Agy 都已在側邊面板關閉', 'Codex and Agy are both turned off in the side panel')
+        : 中英('沒有偵測到 Codex 或 Agy', 'Codex or Agy not detected')
 
     return (
       <Box flexDirection="row" alignItems="center" gap={1} width="100%">
@@ -1684,7 +1752,7 @@ export const register: Register = on => {
                 // 不加 isInteractive：那會改用內嵌框架畫，畫面重畫時框架重新載入，滑鼠移到按鈕上會閃動；一般圖片也能跑呼吸動畫
                 <元件.Svg
                   source={單一圖示圖(段.種類 === 'GPT' ? GPT圖示資料(狀態) : AGY圖示資料(agy), 圖示大小)}
-                  alt={(段.種類 === 'GPT' ? GPT圖示資料(狀態) : AGY圖示資料(agy)).說明.join('，')}
+                  alt={(段.種類 === 'GPT' ? GPT圖示資料(狀態) : AGY圖示資料(agy)).說明.join(中英('，', ', '))}
                   width={圖示大小}
                   height={圖示大小}
                 />
@@ -1711,20 +1779,20 @@ export const register: Register = on => {
             </Box>
           ))}
         </Box>
-        {!能畫圖 && 段落們.length > 0 && <Text dimColor>{額度說明.join('，')}</Text>}
+        {!能畫圖 && 段落們.length > 0 && <Text dimColor>{額度說明.join(中英('，', ', '))}</Text>}
         {/* 按鈕沒有圖示屬性：用齒輪與 ✕ 字元當圖示（齒輪加文字樣式選擇符，避免變成彩色 emoji），齒輪字級放大才和 ✕ 平衡。
             不用 role="dismiss"：桌面版會把整列改成提示樣式，按鈕被擠到右上角，無法上下置中 */}
         {/* 三個按鈕包在同一個無間距的 Box，讓重新整理、齒輪與 ✕ 靠在一起（使用者選的 H1 設計） */}
         {/* 終端機改用中文字：↻ ⚙ ✕ 在終端機畫出的寬度和算的不同，按鈕可點的位置會跑掉 */}
         <Box flexDirection="row" alignItems="center" gap={能畫圖 ? 0 : 1}>
-          <Button key="cli-refresh" label="重新整理" plain dimColor onPress={() => void 全部重讀($)}>
-            <Text>{能畫圖 ? '↻' : '重整'}</Text>
+          <Button key="cli-refresh" label={中英('重新整理', 'Refresh')} plain dimColor onPress={() => void 全部重讀($)}>
+            <Text>{能畫圖 ? '↻' : 中英('重整', 'Refresh')}</Text>
           </Button>
-          <Button key="cli-settings" label="打開 CLI 狀態面板" plain dimColor onPress={() => void $.ui.open({ id: 面板, title: 面板標題 })}>
-            {能畫圖 ? <Text size="heading">{'⚙︎'}</Text> : <Text>設定</Text>}
+          <Button key="cli-settings" label={中英('打開 CLI 狀態面板', 'Open the CLI Status panel')} plain dimColor onPress={() => void $.ui.open({ id: 面板, title: 面板標題() })}>
+            {能畫圖 ? <Text size="heading">{'⚙︎'}</Text> : <Text>{中英('設定', 'Settings')}</Text>}
           </Button>
-          <Button key="cli-hide" label="關閉 CLI 狀態列" plain dimColor onPress={() => 切換橫列($, false)}>
-            <Text>{能畫圖 ? '✕' : '關閉'}</Text>
+          <Button key="cli-hide" label={中英('關閉 CLI 狀態列', 'Hide the CLI status bar')} plain dimColor onPress={() => 切換橫列($, false)}>
+            <Text>{能畫圖 ? '✕' : 中英('關閉', 'Close')}</Text>
           </Button>
         </Box>
       </Box>
@@ -1736,6 +1804,7 @@ export const register: Register = on => {
     const { Box, Text, Select, Progress, Button } = 元件
     // 同 HUD：終端機的 Svg 畫成空白
     const 能畫圖 = e.surface !== 'terminal'
+    目前語言 = await read($, 語言)
     const 狀態 = await read($, 快照)
     const agy = await read($, agy快照)
     const 開關 = await read($, 啟用)
@@ -1756,14 +1825,14 @@ export const register: Register = on => {
     const 卡片標題 = (名稱: string, 資料: 圖示資料, 狀態文字: string, 開始時間: number | null = null) => (
       <Box key={`${名稱}-title`} flexDirection="row" alignItems="center" gap="md">
         {/* 不加 isInteractive，理由同 HUD：避免重畫時內嵌框架重新載入而閃動 */}
-        {能畫圖 && 'Svg' in 元件 && <元件.Svg source={單一圖示圖(資料, 44)} alt={資料.說明.join('，')} width={44} height={44} />}
+        {能畫圖 && 'Svg' in 元件 && <元件.Svg source={單一圖示圖(資料, 44)} alt={資料.說明.join(中英('，', ', '))} width={44} height={44} />}
         <Box flexDirection="column">
           <Text bold>{名稱}</Text>
           {開始時間 !== null && 'Client' in 元件 ? (
             <元件.Client
               key={`${名稱}-time`}
               module="./elapsed.tsx"
-              props={{ 前綴: '工作中 · 已執行', 開始時間, 字級: 'caption', 暗色: true }}
+              props={{ 前綴: 中英('工作中 · 已執行', 'Working ·'), 開始時間, 字級: 'caption', 暗色: true }}
             />
           ) : (
             <Text dimColor size="caption">{狀態文字}</Text>
@@ -1773,24 +1842,24 @@ export const register: Register = on => {
     )
 
     // 工作中的大概進度，接在近期任務裡工作中那一筆的下面
-    const Codex進度 = 目前實況.codexMessage ? `最新：${目前實況.codexMessage}` : ''
-    const agy進度 = 目前實況.agyReplies > 0 ? `已回應 ${目前實況.agyReplies} 次` : ''
+    const Codex進度 = 目前實況.codexMessage ? `${中英('最新：', 'Latest: ')}${目前實況.codexMessage}` : ''
+    const agy進度 = 目前實況.agyReplies > 0 ? 中英(`已回應 ${目前實況.agyReplies} 次`, `${目前實況.agyReplies} replies so far`) : ''
 
     // 兩家統一寫法：工作中顯示已執行幾分幾秒（沒有 Client 的介面只寫「工作中」），閒置顯示上次工作時間
     const Codex開始時間 = 狀態.isWorking ? 狀態.startedAt : null
     const 狀態說明 = 狀態.isWorking
-      ? '工作中'
+      ? 中英('工作中', 'Working')
       : 狀態.lastWorkAt === null
-        ? '閒置'
-        : `閒置 · 上次工作 ${月日時分(狀態.lastWorkAt)}`
+        ? 中英('閒置', 'Idle')
+        : `${中英('閒置 · 上次工作', 'Idle · last worked')} ${月日時分(狀態.lastWorkAt)}`
 
     const agy開始時間 = agy.isWorking ? agy.startedAt : null
     const agy狀態說明 =
       agy.isWorking
-        ? '工作中'
+        ? 中英('工作中', 'Working')
         : agy.lastWorkAt === null
-          ? '閒置'
-          : `閒置 · 上次工作 ${月日時分(agy.lastWorkAt)}`
+          ? 中英('閒置', 'Idle')
+          : `${中英('閒置 · 上次工作', 'Idle · last worked')} ${月日時分(agy.lastWorkAt)}`
 
     // 開著又有安裝的才畫完整卡片；關掉的那一家只畫一張帶開關的小卡片，方便再打開
     const 顯示Codex = 開關.codex && 狀態.isInstalled
@@ -1801,7 +1870,9 @@ export const register: Register = on => {
     if (e.props.placement === 'widget') {
       return (
         <Box flexDirection="column" gap="sm">
-          {!顯示Codex && !顯示agy && <Text dimColor>{都沒安裝 ? '沒有偵測到 Codex 或 Antigravity' : '沒有開啟的工具'}</Text>}
+          {!顯示Codex && !顯示agy && (
+            <Text dimColor>{都沒安裝 ? 中英('沒有偵測到 Codex 或 Antigravity', 'Codex or Antigravity not detected') : 中英('沒有開啟的工具', 'No tools turned on')}</Text>
+          )}
           {顯示Codex && 卡片標題('Codex', GPT圖示資料(狀態), 狀態說明, Codex開始時間)}
           {顯示agy && 卡片標題('Antigravity', AGY圖示資料(agy), agy狀態說明, agy開始時間)}
         </Box>
@@ -1820,10 +1891,10 @@ export const register: Register = on => {
     const 開關選單 = (哪家: 'codex' | 'agy') => (
       <Select
         key={`${哪家}-enabled`}
-        label="使用"
+        label={中英('使用', 'Enabled')}
         options={[
-          { value: 'on', label: '開' },
-          { value: 'off', label: '關（不檢查、不顯示，最省資源）' },
+          { value: 'on', label: 中英('開', 'On') },
+          { value: 'off', label: 中英('關（不檢查、不顯示，最省資源）', 'Off (no checks, hidden, lightest)') },
         ]}
         value={開關[哪家] ? 'on' : 'off'}
         onSelect={值 => {
@@ -1838,21 +1909,23 @@ export const register: Register = on => {
     // 整筆是一個按鈕，點了開啟任務紀錄面板；key 用任務編號，畫面重畫後仍認得是同一筆
     const 近期任務清單 = (哪家: 'codex' | 'agy', 任務們: RecentTask[], 最新進度: string) => (
       <Box key={`${哪家}-recent`} flexDirection="column" gap="sm">
-        {區塊標題(`${哪家}-recent-title`, '近期任務', '')}
-        {任務們.length === 0 && <Text dimColor size="caption">還沒有任務紀錄</Text>}
+        {區塊標題(`${哪家}-recent-title`, 中英('近期任務', 'Recent tasks'), '')}
+        {任務們.length === 0 && <Text dimColor size="caption">{中英('還沒有任務紀錄', 'No tasks yet')}</Text>}
         {任務們.map(任務 => {
           const 工作中 = 任務.status === 'working'
-          let 狀態文字 = '未完成'
-          if (工作中) 狀態文字 = '工作中'
-          else if (任務.status === 'done') 狀態文字 = 任務.durationMs === null ? '完成' : `完成 · 用時 ${用時文字(任務.durationMs)}`
+          let 狀態文字 = 中英('未完成', 'Not finished')
+          if (工作中) 狀態文字 = 中英('工作中', 'Working')
+          else if (任務.status === 'done') {
+            狀態文字 = 任務.durationMs === null ? 中英('完成', 'Done') : `${中英('完成 · 用時', 'Done · took')} ${用時文字(任務.durationMs)}`
+          }
           // 工作中剛開始時交辦內容可能還沒寫進紀錄，稍後會補上
-          const 標題 = 任務.title || (工作中 ? '（讀取交辦內容中…）' : '（看不到交辦內容）')
+          const 標題 = 任務.title || (工作中 ? 中英('（讀取交辦內容中…）', '(Reading the prompt…)') : 中英('（看不到交辦內容）', '(Prompt not available)'))
           return (
-            <Button key={`${哪家}-recent-${任務.id}`} label={`查看任務紀錄：${標題}`} plain onPress={() => void 開啟任務紀錄($, 哪家, 任務)}>
+            <Button key={`${哪家}-recent-${任務.id}`} label={`${中英('查看任務紀錄：', 'View task log: ')}${標題}`} plain onPress={() => void 開啟任務紀錄($, 哪家, 任務)}>
               <Box flexDirection="column">
                 <Box flexDirection="row" alignItems="center" gap="sm" minWidth={0}>
                   {工作中 && (能畫圖 && 'Svg' in 元件 ? (
-                    <元件.Svg key={`${哪家}-spinner`} source={轉圈圖示} alt="工作中" width={轉圈大小} height={轉圈大小} />
+                    <元件.Svg key={`${哪家}-spinner`} source={轉圈圖示} alt={中英('工作中', 'Working')} width={轉圈大小} height={轉圈大小} />
                   ) : (
                     <Text size="caption" color={每週色}>●</Text>
                   ))}
@@ -1873,7 +1946,7 @@ export const register: Register = on => {
       <Box key={`${哪家}-off-card`} flexDirection="column" gap="sm" borderStyle="round" padding="md">
         <Box flexDirection="column">
           <Text bold>{名稱}</Text>
-          <Text dimColor size="caption">已關閉 · 不檢查也不顯示在 HUD</Text>
+          <Text dimColor size="caption">{中英('已關閉 · 不檢查也不顯示在 HUD', 'Off · not checked or shown in the status bar')}</Text>
         </Box>
         {開關選單(哪家)}
       </Box>
@@ -1883,14 +1956,14 @@ export const register: Register = on => {
 
     // 下拉選單選項：最前面放「Codex 預設」（選它會刪掉設定檔裡那一行，和 agy 的選單相同）
     // 目前值若不在清單中也要列出，避免選單顯示錯值
-    const 模型選項 = [{ value: Codex預設, label: '（Codex 預設）' }]
+    const 模型選項 = [{ value: Codex預設, label: 中英('（Codex 預設）', '(Codex default)') }]
     // 選單顯示和狀態列一樣的寫法（GPT 6.2 Sol、Ultra），寫入設定檔的值仍是原本的代號
     for (const 項 of 狀態.models) 模型選項.push({ value: 項.slug, label: Codex顯示名稱(項.slug) })
     if (!模型選項.some(項 => 項.value === 狀態.model)) 模型選項.push({ value: 狀態.model, label: Codex顯示名稱(狀態.model) })
 
     const 目前模型 = 狀態.models.find(項 => 項.slug === 狀態.model)
     const 可用等級 = 目前模型 ? 目前模型.efforts : ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']
-    const 推理選項 = [{ value: Codex預設, label: '（Codex 預設）' }]
+    const 推理選項 = [{ value: Codex預設, label: 中英('（Codex 預設）', '(Codex default)') }]
     for (const 等級 of 可用等級) 推理選項.push({ value: 等級, label: Codex顯示名稱(等級) })
     if (!推理選項.some(項 => 項.value === 狀態.effort)) 推理選項.push({ value: 狀態.effort, label: Codex顯示名稱(狀態.effort) })
 
@@ -1905,9 +1978,9 @@ export const register: Register = on => {
 
         {/* Plus 有 5 小時與每週兩條，Pro 只有每週一條；顏色和 HUD 圓環一致；重置時間併在長條右邊的數值裡 */}
         <Box key="codex-quota" flexDirection="column" gap="xs">
-          {區塊標題('codex-quota-title', '額度', 狀態.quotaUpdatedAt !== null ? `更新於 ${月日時分(狀態.quotaUpdatedAt)}` : '')}
+          {區塊標題('codex-quota-title', 中英('額度', 'Usage'), 狀態.quotaUpdatedAt !== null ? `${中英('更新於', 'Updated')} ${月日時分(狀態.quotaUpdatedAt)}` : '')}
           {狀態.quotas.length === 0 ? (
-            <Text dimColor size="caption">還沒有額度資料，按 ↻ 重新整理查詢</Text>
+            <Text dimColor size="caption">{中英('還沒有額度資料，按 ↻ 重新整理查詢', 'No usage data yet; press ↻ Refresh')}</Text>
           ) : (
             狀態.quotas.map(視窗 => (
               <Progress
@@ -1915,7 +1988,11 @@ export const register: Register = on => {
                 label={週期名稱(視窗.windowMinutes)}
                 value={剩餘百分比(視窗)}
                 max={100}
-                valueText={視窗.resetsAt !== null ? `剩 ${剩餘百分比(視窗)}% · 重置 ${月日時分(視窗.resetsAt)}` : `剩 ${剩餘百分比(視窗)}%`}
+                valueText={
+                  視窗.resetsAt !== null
+                    ? 中英(`剩 ${剩餘百分比(視窗)}% · 重置 ${月日時分(視窗.resetsAt)}`, `${剩餘百分比(視窗)}% left · resets ${月日時分(視窗.resetsAt)}`)
+                    : 中英(`剩 ${剩餘百分比(視窗)}%`, `${剩餘百分比(視窗)}% left`)
+                }
                 color={視窗.windowMinutes !== null && 視窗.windowMinutes < 1440 ? 五小時色 : 每週色}
               />
             ))
@@ -1927,20 +2004,24 @@ export const register: Register = on => {
         {/* 設定：小標題右邊是版本，有新版時旁邊放更新按鈕；工作中不給按（檔案被占用會失敗），更新期間顯示更新中 */}
         <Box key="codex-settings" flexDirection="column" gap="xs">
           <Box key="codex-settings-title" flexDirection="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap="sm">
-            <Text bold size="caption">設定</Text>
+            <Text bold size="caption">{中英('設定', 'Settings')}</Text>
             {狀態.version !== '' && (
               <Box flexDirection="row" alignItems="center" flexWrap="wrap" gap="sm">
                 <Text dimColor size="caption">
-                  {`Codex 版本 ${狀態.version}`}
-                  {有新版(狀態.version, 狀態.latestVersion) ? ` · 有新版 ${狀態.latestVersion}` : 狀態.latestVersion ? ' · 已是最新' : ''}
+                  {`Codex ${中英('版本', 'version')} ${狀態.version}`}
+                  {有新版(狀態.version, 狀態.latestVersion)
+                    ? ` · ${中英('有新版', 'new version')} ${狀態.latestVersion}`
+                    : 狀態.latestVersion
+                      ? ` · ${中英('已是最新', 'up to date')}`
+                      : ''}
                 </Text>
                 {有新版(狀態.version, 狀態.latestVersion) &&
                   (正在更新Codex ? (
-                    <Text dimColor size="caption">更新中…</Text>
+                    <Text dimColor size="caption">{中英('更新中…', 'Updating…')}</Text>
                   ) : 狀態.isWorking ? (
-                    <Text dimColor size="caption">（任務結束後才能更新）</Text>
+                    <Text dimColor size="caption">{中英('（任務結束後才能更新）', '(Update after the task ends)')}</Text>
                   ) : (
-                    <Button key="codex-update" label={`更新到 ${狀態.latestVersion}`} onPress={() => void 更新Codex($)} />
+                    <Button key="codex-update" label={`${中英('更新到', 'Update to')} ${狀態.latestVersion}`} onPress={() => void 更新Codex($)} />
                   ))}
               </Box>
             )}
@@ -1949,7 +2030,7 @@ export const register: Register = on => {
           <Box key="codex-selects" flexDirection="row" flexWrap="wrap" gap="sm">
         <Select
           key="model"
-          label="模型"
+          label={中英('模型', 'Model')}
           options={模型選項}
           value={狀態.model}
           onSelect={值 => {
@@ -1965,7 +2046,7 @@ export const register: Register = on => {
         />
         <Select
           key="effort"
-          label="深度"
+          label={中英('深度', 'Effort')}
           options={推理選項}
           value={狀態.effort}
           onSelect={值 => {
@@ -1974,10 +2055,10 @@ export const register: Register = on => {
         />
         <Select
           key="fast"
-          label="快速"
+          label={中英('快速', 'Fast')}
           options={[
-            { value: 'on', label: '開（較快，較耗額度）' },
-            { value: 'off', label: '關' },
+            { value: 'on', label: 中英('開（較快，較耗額度）', 'On (faster, uses more usage)') },
+            { value: 'off', label: 中英('關', 'Off') },
           ]}
           value={狀態.isFast ? 'on' : 'off'}
           onSelect={值 => {
@@ -1986,9 +2067,9 @@ export const register: Register = on => {
           }}
         />
           </Box>
-          <Text dimColor size="caption">寫入 ~/.codex/config.toml，Codex 開新對話才套用</Text>
+          <Text dimColor size="caption">{中英('寫入 ~/.codex/config.toml，Codex 開新對話才套用', 'Writes ~/.codex/config.toml; Codex applies it in a new conversation')}</Text>
         </Box>
-        {狀態.error !== null && <Text color="red">讀取失敗：{狀態.error}</Text>}
+        {狀態.error !== null && <Text color="red">{中英('讀取失敗：', 'Read failed: ')}{狀態.error}</Text>}
       </Box>
     )
 
@@ -2008,7 +2089,7 @@ export const register: Register = on => {
         if (!結果 || 結果[2] !== 週期 || 結果[1] === 'Gemini') continue
         const 群組 = 結果[1] ?? ''
         if (!其他額度[群組]) 其他額度[群組] = []
-        其他額度[群組].push(`${週期} ${額度.remainingPercent}%`)
+        其他額度[群組].push(`${agy額度名稱(週期)} ${額度.remainingPercent}%`)
       }
     }
 
@@ -2017,7 +2098,14 @@ export const register: Register = on => {
     // agy models 的 Orchestrator (Neon)、(Carbon)、(Argon)… 合併成一列「Orchestrator」，和 agy 的 /model、桌面版一樣，決策模型在下面另外選
     const agy目前 = 拆解agy模型(agy.model || agy.defaultModel)
     const agy模型值 = agy.model ? (agy目前.模型.startsWith('Orchestrator') ? 'Orchestrator' : agy目前.模型) : ''
-    const agy模型選項 = [{ value: '', label: agy.defaultModel ? `（Antigravity 預設：${agy.defaultModel}）` : '（Antigravity 預設）' }]
+    const agy模型選項 = [
+      {
+        value: '',
+        label: agy.defaultModel
+          ? 中英(`（Antigravity 預設：${agy.defaultModel}）`, `(Antigravity default: ${agy.defaultModel})`)
+          : 中英('（Antigravity 預設）', '(Antigravity default)'),
+      },
+    ]
     for (const 標籤 of agy.models) {
       let 名稱 = 拆解agy模型(標籤).模型
       if (名稱.startsWith('Orchestrator')) 名稱 = 'Orchestrator'
@@ -2040,7 +2128,14 @@ export const register: Register = on => {
       const 目前 = 拆解agy模型(目前標籤)
 
       // 模型：官方列出可擔任這個角色、而且帳號用得到的模型；還沒抓到說明頁時只有「agy 預設」
-      const 模型選項 = [{ value: '', label: 預設模型 ? `（Antigravity 預設：${預設模型}）` : '（Antigravity 預設）' }]
+      const 模型選項 = [
+        {
+          value: '',
+          label: 預設模型
+            ? 中英(`（Antigravity 預設：${預設模型}）`, `(Antigravity default: ${預設模型})`)
+            : 中英('（Antigravity 預設）', '(Antigravity default)'),
+        },
+      ]
       for (const 名稱 of 可選) {
         if (agy.models.some(標籤 => 拆解agy模型(標籤).模型 === 名稱)) 模型選項.push({ value: 名稱, label: 名稱 })
       }
@@ -2048,7 +2143,7 @@ export const register: Register = on => {
 
       // 推理深度：沒設定時列預設模型的深度，最前面放「agy 預設」（官方沒公開預設是哪一級）
       const 深度模型 = 目前標籤 ? 目前.模型 : 預設模型
-      const 深度選項 = 目前標籤 ? [] : [{ value: '', label: '（Antigravity 預設）' }]
+      const 深度選項 = 目前標籤 ? [] : [{ value: '', label: 中英('（Antigravity 預設）', '(Antigravity default)') }]
       for (const 深度 of agy推理深度) {
         if (agy.models.includes(`${深度模型} (${深度})`)) 深度選項.push({ value: 深度, label: 深度 })
       }
@@ -2057,7 +2152,7 @@ export const register: Register = on => {
         <Box key={`agy-${角色}-row`} flexDirection="row" flexWrap="wrap" gap="sm">
           <Select
             key={`agy-${角色}`}
-            label={設定.名稱}
+            label={設定.名稱()}
             options={模型選項}
             value={目前標籤 ? 目前.模型 : ''}
             onSelect={值 => {
@@ -2071,7 +2166,7 @@ export const register: Register = on => {
           {深度選項.some(項 => 項.value) && (
             <Select
               key={`agy-${角色}-effort`}
-              label="深度"
+              label={中英('深度', 'Effort')}
               options={深度選項}
               value={目前.深度}
               onSelect={值 => {
@@ -2094,23 +2189,29 @@ export const register: Register = on => {
 
         {/* Gemini 額度畫長條，重置時間併在數值裡；Claude／GPT 每組一行文字接在下面 */}
         <Box key="agy-quota" flexDirection="column" gap="xs">
-          {區塊標題('agy-quota-title', '額度', agy.quotaUpdatedAt !== null ? `更新於 ${月日時分(agy.quotaUpdatedAt)}` : '')}
+          {區塊標題('agy-quota-title', 中英('額度', 'Usage'), agy.quotaUpdatedAt !== null ? `${中英('更新於', 'Updated')} ${月日時分(agy.quotaUpdatedAt)}` : '')}
           {Gemini額度.length === 0 && Object.keys(其他額度).length === 0 && (
-            <Text dimColor size="caption">還沒有額度資料，按 ↻ 重新整理查詢</Text>
+            <Text dimColor size="caption">{中英('還沒有額度資料，按 ↻ 重新整理查詢', 'No usage data yet; press ↻ Refresh')}</Text>
           )}
           {Gemini額度.map(額度 => (
             <Progress
               key={`agy-${額度.label}`}
-              label={額度.label.replace(/^Gemini /, '')}
+              label={agy額度名稱(額度.label.replace(/^Gemini /, ''))}
               value={額度.remainingPercent}
               max={100}
-              valueText={`剩 ${額度.remainingPercent}% · ${額度.resetsAt === null ? '尚未使用' : `重置 ${月日時分(額度.resetsAt)}`}`}
+              valueText={
+                額度.resetsAt === null
+                  ? 中英(`剩 ${額度.remainingPercent}% · 尚未使用`, `${額度.remainingPercent}% left · not used yet`)
+                  : 中英(`剩 ${額度.remainingPercent}% · 重置 ${月日時分(額度.resetsAt)}`, `${額度.remainingPercent}% left · resets ${月日時分(額度.resetsAt)}`)
+              }
               color={額度.label === 'Gemini 5 小時' ? 五小時色 : 每週色}
             />
           ))}
           {Object.keys(其他額度).map(群組 => (
             <Text key={`agy-other-${群組}`} dimColor size="caption">
-              {群組}：{(其他額度[群組] ?? []).join('・')}
+              {群組}
+              {中英('：', ': ')}
+              {(其他額度[群組] ?? []).join(中英('・', ' · '))}
             </Text>
           ))}
         </Box>
@@ -2118,11 +2219,15 @@ export const register: Register = on => {
         {近期任務清單('agy', agy.recentTasks, agy進度)}
 
         <Box key="agy-settings" flexDirection="column" gap="xs">
-          {區塊標題('agy-settings-title', '設定', agy.version !== '' ? `Antigravity 版本 ${agy.version} · 會自動在背景更新` : '')}
+          {區塊標題(
+            'agy-settings-title',
+            中英('設定', 'Settings'),
+            agy.version !== '' ? 中英(`Antigravity 版本 ${agy.version} · 會自動在背景更新`, `Antigravity version ${agy.version} · updates itself in the background`) : '',
+          )}
           <Box key="agy-selects" flexDirection="row" flexWrap="wrap" gap="sm">
         <Select
           key="agy-model"
-          label="模型"
+          label={中英('模型', 'Model')}
           options={agy模型選項}
           value={agy模型值}
           onSelect={值 => {
@@ -2143,7 +2248,7 @@ export const register: Register = on => {
         {agy深度選項.length > 0 && (
           <Select
             key="agy-effort"
-            label="深度"
+            label={中英('深度', 'Effort')}
             options={agy深度選項}
             value={agy目前.深度}
             onSelect={值 => {
@@ -2155,17 +2260,24 @@ export const register: Register = on => {
           </Box>
           {agy目前.模型.startsWith('Orchestrator') && (
             <Box key="agy-orchestrator" flexDirection="column" gap="sm" paddingLeft="md">
-              <Text dimColor size="caption">Orchestrator：決策模型負責規劃，執行模型負責動手</Text>
+              <Text dimColor size="caption">{中英('Orchestrator：決策模型負責規劃，執行模型負責動手', 'Orchestrator: the planner model plans, the executor model does the work')}</Text>
               {協調選單('planner')}
               {協調選單('executor')}
               {agy.orchestratorPageUnreadable && (
-                <Text dimColor size="caption">看不懂官方模型說明頁（可能改版了），決策／執行選單沿用上次抓到的清單</Text>
+                <Text dimColor size="caption">
+                  {中英(
+                    '看不懂官方模型說明頁（可能改版了），決策／執行選單沿用上次抓到的清單',
+                    'Cannot parse the official models page (it may have changed); the planner / executor menus keep the last list',
+                  )}
+                </Text>
               )}
             </Box>
           )}
-          <Text dimColor size="caption">寫入 ~/.gemini/antigravity-cli/settings.json，Antigravity 下次執行就套用</Text>
+          <Text dimColor size="caption">
+            {中英('寫入 ~/.gemini/antigravity-cli/settings.json，Antigravity 下次執行就套用', 'Writes ~/.gemini/antigravity-cli/settings.json; Antigravity applies it on the next run')}
+          </Text>
         </Box>
-        {agy.error !== null && <Text color="red">讀取失敗：{agy.error}</Text>}
+        {agy.error !== null && <Text color="red">{中英('讀取失敗：', 'Read failed: ')}{agy.error}</Text>}
       </Box>
     )
 
@@ -2175,25 +2287,42 @@ export const register: Register = on => {
         {/* 最上方一列：右邊是重新整理按鈕（使用者選的 P1 設計）；左邊是 cli-panel 版本，有新版時旁邊放更新按鈕，重讀期間改顯示「更新中…」 */}
         <Box flexDirection="row" alignItems="center" justifyContent="space-between">
           {正在更新 || 自己.isUpdating ? (
-            <Text dimColor size="caption">更新中…</Text>
+            <Text dimColor size="caption">{中英('更新中…', 'Updating…')}</Text>
           ) : (
             <Box flexDirection="row" alignItems="center" flexWrap="wrap" gap="sm">
               <Text dimColor size="caption">
                 {自己.version === '' ? '' : `cli-panel ${自己.version}`}
-                {有新版(自己.version, 自己.latestVersion) ? ` · 有新版 ${自己.latestVersion}` : ''}
+                {有新版(自己.version, 自己.latestVersion) ? ` · ${中英('有新版', 'new version')} ${自己.latestVersion}` : ''}
               </Text>
               {有新版(自己.version, 自己.latestVersion) && (
-                <Button key="panel-update" label={`更新到 ${自己.latestVersion}`} onPress={() => void 更新面板($)} />
+                <Button key="panel-update" label={`${中英('更新到', 'Update to')} ${自己.latestVersion}`} onPress={() => void 更新面板($)} />
               )}
             </Box>
           )}
-          <Button key="pane-refresh" label="重新整理" plain dimColor onPress={() => void 全部重讀($)}>
-            <Text size="caption">↻ 重新整理</Text>
+          <Button key="pane-refresh" label={中英('重新整理', 'Refresh')} plain dimColor onPress={() => void 全部重讀($)}>
+            <Text size="caption">{中英('↻ 重新整理', '↻ Refresh')}</Text>
           </Button>
         </Box>
-        {都沒安裝 && <Text dimColor>沒有偵測到 Codex 或 Antigravity。安裝後開新對話就會出現。</Text>}
+        {都沒安裝 && <Text dimColor>{中英('沒有偵測到 Codex 或 Antigravity。安裝後開新對話就會出現。', 'Codex or Antigravity not detected. Install one and start a new conversation.')}</Text>}
         {開關.codex ? 顯示Codex && Codex卡片 : 關閉卡片('Codex', 'codex')}
         {開關.agy ? 顯示agy && agy卡片 : 關閉卡片('Antigravity', 'agy')}
+        {/* 最下面一張 cli-panel 自己的設定卡片：語言選單放上方一列的小字旁不協調，使用者看過後選了獨立卡片；
+            名稱帶 cli-panel，和兩家卡片裡的「設定」區分開；選項用各語言自己的寫法，看不懂目前語言也找得到 */}
+        <Box key="panel-settings-card" flexDirection="column" gap="sm" borderStyle="round" padding="md">
+          <Text bold>{中英('cli-panel 設定', 'cli-panel settings')}</Text>
+          <Select
+            key="pane-language"
+            label={中英('語言', 'Language')}
+            options={[
+              { value: 'zh', label: '繁體中文' },
+              { value: 'en', label: 'English' },
+            ]}
+            value={目前語言}
+            onSelect={值 => {
+              if (值 !== 目前語言 && (值 === 'zh' || 值 === 'en')) void 設定語言($, 值)
+            }}
+          />
+        </Box>
       </Box>
     )
   })
@@ -2201,17 +2330,23 @@ export const register: Register = on => {
   // 任務紀錄面板：上面是任務名稱、開始時間與狀態；Codex 再列交辦內容、進度說明、改過的檔案
   on('ui.render', { component: 'Pane', requestId: 紀錄面板 }, async ($, e) => {
     const { Box, Text } = $.ui.resolve(e)
+    目前語言 = await read($, 語言)
     const 紀錄 = await read($, 任務紀錄)
-    if (!紀錄) return <Text dimColor>在 CLI 狀態面板的近期任務點一筆，就會在這裡顯示紀錄</Text>
+    if (!紀錄) return <Text dimColor>{中英('在 CLI 狀態面板的近期任務點一筆，就會在這裡顯示紀錄', 'Click a recent task in the CLI Status panel to show its log here')}</Text>
 
     const 任務 = 紀錄.task
-    let 狀態文字 = '未完成'
-    if (任務.status === 'working') 狀態文字 = '工作中'
-    else if (任務.status === 'done') 狀態文字 = 任務.durationMs === null ? '完成' : `完成 · 用時 ${用時文字(任務.durationMs)}`
+    let 狀態文字 = 中英('未完成', 'Not finished')
+    if (任務.status === 'working') 狀態文字 = 中英('工作中', 'Working')
+    else if (任務.status === 'done') {
+      狀態文字 = 任務.durationMs === null ? 中英('完成', 'Done') : `${中英('完成 · 用時', 'Done · took')} ${用時文字(任務.durationMs)}`
+    }
+    const 看不到交辦內容 = 中英('（看不到交辦內容）', '(Prompt not available)')
     const 標頭 = (
       <Box key="record-head" flexDirection="column">
-        <Text bold>{任務.title || '（看不到交辦內容）'}</Text>
-        <Text dimColor size="caption">{`${紀錄.tool === 'codex' ? 'Codex' : 'Antigravity'} · ${月日時分(任務.startedAt)} 開始 · ${狀態文字}`}</Text>
+        <Text bold>{任務.title || 看不到交辦內容}</Text>
+        <Text dimColor size="caption">
+          {`${紀錄.tool === 'codex' ? 'Codex' : 'Antigravity'} · ${中英(`${月日時分(任務.startedAt)} 開始`, `started ${月日時分(任務.startedAt)}`)} · ${狀態文字}`}
+        </Text>
       </Box>
     )
 
@@ -2221,11 +2356,12 @@ export const register: Register = on => {
       return (
         <Box flexDirection="column" gap="md">
           {標頭}
-          {有編號 && <Text size="caption">{`對話編號：${任務.id}`}</Text>}
+          {有編號 && <Text size="caption">{`${中英('對話編號：', 'Conversation ID: ')}${任務.id}`}</Text>}
           <Text dimColor size="caption">
+            {中英('Antigravity 的對話內容格式沒有公開，這裡只顯示基本資料。', "Antigravity's conversation format is not public, so only basic details are shown here.")}
             {有編號
-              ? `Antigravity 的對話內容格式沒有公開，這裡只顯示基本資料。要看完整內容，可在終端機執行 agy -r ${任務.id} 接續這個對話。`
-              : 'Antigravity 的對話內容格式沒有公開，這裡只顯示基本資料。'}
+              ? 中英(`要看完整內容，可在終端機執行 agy -r ${任務.id} 接續這個對話。`, ` To see everything, run agy -r ${任務.id} in a terminal to resume the conversation.`)
+              : ''}
           </Text>
         </Box>
       )
@@ -2235,17 +2371,17 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column" gap="md">
         {標頭}
-        {紀錄.isLoading && <Text dimColor size="caption">讀取紀錄中…</Text>}
+        {紀錄.isLoading && <Text dimColor size="caption">{中英('讀取紀錄中…', 'Reading the log…')}</Text>}
         {紀錄.error !== null && <Text color="red">{紀錄.error}</Text>}
         {!紀錄.isLoading && 紀錄.error === null && (
           <Box key="record-body" flexDirection="column" gap="md">
             <Box key="record-prompt" flexDirection="column" gap="xs">
-              <Text bold size="caption">交辦內容</Text>
-              <Text size="caption">{紀錄.prompt || '（看不到交辦內容）'}</Text>
+              <Text bold size="caption">{中英('交辦內容', 'Prompt')}</Text>
+              <Text size="caption">{紀錄.prompt || 看不到交辦內容}</Text>
             </Box>
             <Box key="record-messages" flexDirection="column" gap="sm">
-              <Text bold size="caption">{`進度說明（${紀錄.messages.length} 則）`}</Text>
-              {紀錄.messages.length === 0 && <Text dimColor size="caption">Codex 還沒寫進度說明</Text>}
+              <Text bold size="caption">{中英(`進度說明（${紀錄.messages.length} 則）`, `Progress messages (${紀錄.messages.length})`)}</Text>
+              {紀錄.messages.length === 0 && <Text dimColor size="caption">{中英('Codex 還沒寫進度說明', 'Codex has not written any progress messages yet')}</Text>}
               {紀錄.messages.map((說明, 序) => (
                 <Box key={`record-message-${序}`} flexDirection="column">
                   <Text dimColor size="caption">{時分(說明.at)}</Text>
@@ -2254,15 +2390,21 @@ export const register: Register = on => {
               ))}
             </Box>
             <Box key="record-files" flexDirection="column" gap="xs">
-              <Text bold size="caption">{`修改的檔案（${紀錄.files.length} 個）`}</Text>
+              <Text bold size="caption">{中英(`修改的檔案（${紀錄.files.length} 個）`, `Edited files (${紀錄.files.length})`)}</Text>
               {/* 只記得到 Codex 直接編輯的檔案；用指令（例如 PowerShell 的 Set-Content）寫入的不會出現在紀錄裡 */}
-              {紀錄.files.length === 0 && <Text dimColor size="caption">沒有直接編輯的檔案（用指令寫入的檔案不會列在這裡）</Text>}
+              {紀錄.files.length === 0 && (
+                <Text dimColor size="caption">
+                  {中英('沒有直接編輯的檔案（用指令寫入的檔案不會列在這裡）', 'No files edited directly (files written by commands are not listed)')}
+                </Text>
+              )}
               {紀錄.files.map((路徑, 序) => (
                 <Text key={`record-file-${序}`} size="caption" wrap="truncate">{路徑}</Text>
               ))}
             </Box>
-            <Text dimColor size="caption">{`共執行 ${紀錄.commandCount} 個指令`}</Text>
-            {任務.status === 'working' && <Text dimColor size="caption">任務還在進行，要看最新進度請在近期任務再點一次</Text>}
+            <Text dimColor size="caption">{中英(`共執行 ${紀錄.commandCount} 個指令`, `${紀錄.commandCount} commands run`)}</Text>
+            {任務.status === 'working' && (
+              <Text dimColor size="caption">{中英('任務還在進行，要看最新進度請在近期任務再點一次', 'The task is still running; click it again in Recent tasks for the latest progress')}</Text>
+            )}
           </Box>
         )}
       </Box>
