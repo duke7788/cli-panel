@@ -1,61 +1,84 @@
 # cli-panel
 
-Claude Code 的 mod：在輸入框上方顯示 Codex（GPT）與 Antigravity（agy）的額度圓環狀態列，側邊面板可查看工作狀態與額度，並切換兩家的模型、推理深度，以及 Antigravity 的 Orchestrator 決策／執行模型。
+**English** | [繁體中文](README.zh-TW.md)
 
-- 有安裝的才顯示：偵測到 `~/.codex` 才顯示 Codex，偵測到 `%LOCALAPPDATA%\agy\bin\agy.exe` 才顯示 Antigravity。
-- 側邊面板每家都有「使用」開關，關掉的那家不檢查、不讀檔、不跑程式，設定會保留到之後的對話。
-- 輸入 `/cli-panel` 叫出狀態列；Claude 執行 `codex exec` 或 `agy -p` 時也會自動顯示。
-- 工作中顯示已執行的分:秒，讀兩家的紀錄檔判斷，背景執行、終端機或其他對話裡跑的都看得到；Codex 開出的子代理不另外計時，一律從主任務開始算。Codex 任務被中途停止、紀錄檔沒寫到結束時，系統裡找不到 `codex.exe` 就直接顯示已停止（約 5 秒內），不用等 30 分鐘。
-- 側邊面板每家卡片依序分成狀態、額度、近期任務、設定四區；近期任務列出最近 3 個：交辦內容的第一行、開始時間與用時（或工作中）。
-- 近期任務裡工作中的那一筆前面有轉圈圖示，下面多一行大概進度：Codex 是它最新一則進度說明，Antigravity 是已回應幾次。
-- 點近期任務會開啟「任務紀錄」面板：Codex 列出完整交辦內容、每則進度說明、直接編輯過的檔案（用指令寫入的不算）與執行過幾個指令；Antigravity 的對話內容格式沒有公開，只顯示基本資料與接續對話的 `agy -r` 指令。
-- 額度與模型清單不定時查：打開狀態列時查一次，任務結束時再查一次額度；Codex 工作中另外從對話紀錄讀每輪寫入的最新額度（agy 沒有寫在本機，工作中不更新）；額度的重置時間一到，畫面會先顯示為已恢復。覺得數字舊了按 ↻ 重新整理。
-- 側邊面板最上方左邊顯示 cli-panel 自己的版本；GitHub 上有新版時出現「更新到 x.y.z」按鈕，用目前的 Claude 執行 `claude plugin marketplace update local-mods` 與 `claude plugin update cli-panel@local-mods`（外掛資料夾是 git 資料夾時先 `git pull --ff-only`），完成後執行 `/reload-plugins` 或開新對話套用。
-- 卡片顯示兩家的版本：Codex 有新版時出現「更新到 x.y.z」按鈕，用 `npm install -g @openai/codex@latest` 更新（Codex 工作中不能按）；Antigravity 會自己在背景更新，只顯示版本。最新版本在打開狀態列、按 ↻ 時向 npm 查詢。
-- 查詢額度與狀態時只讀不寫；在側邊面板切換模型或推理深度時，才會寫入 `~/.codex/config.toml` 或 `~/.gemini/antigravity-cli/settings.json`，寫入前會把上一版備份成同資料夾的 `.bak-cli-panel` 檔。
-- 目前只支援 Windows：Antigravity 的偵測與 Codex 的額度查詢都依賴 Windows 的路徑與 PowerShell。
+A Claude Code mod that shows a usage status bar with ring gauges for Codex (GPT) and Antigravity (agy) above the input box. Its side panel shows each tool's work status and usage, and lets you switch the model and reasoning effort for both, as well as Antigravity's Orchestrator decision / execution models.
 
-## 安裝
+> The interface is currently available in Traditional Chinese only. The screenshot captions below explain what each part means.
 
-在終端機的 Claude Code 輸入：
+## Screenshots
+
+The status bar above the input box (ring gauges show remaining usage for each tool):
+
+![Status bar](docs/images/status-bar.jpg)
+
+The side panel, with one card per tool. Each card has four sections: status (狀態), usage (額度), recent tasks (近期任務) and settings (設定):
+
+<p>
+  <img src="docs/images/side-panel-codex.jpg" alt="Codex card" width="49%">
+  <img src="docs/images/side-panel-agy.jpg" alt="Antigravity card" width="49%">
+</p>
+
+The task log (任務紀錄) opened by clicking a recent task:
+
+![Task log](docs/images/task-log.jpg)
+
+## Features
+
+- Shows only what is installed: Codex appears when `~/.codex` exists, and Antigravity appears when `%LOCALAPPDATA%\agy\bin\agy.exe` exists.
+- Each tool has an enable switch (使用) in the side panel. A disabled tool is not checked: no files are read and no programs are run. The setting is kept for later conversations.
+- Type `/cli-panel` to bring up the status bar. It also appears automatically when Claude runs `codex exec` or `agy -p`.
+- While a tool is working, the elapsed minutes:seconds are shown. This is read from each tool's log files, so runs in the background, in a terminal or in other conversations are visible too. Subagents spawned by Codex are not timed separately; timing always counts from the start of the main task. If a Codex task is stopped midway and its log never records an end, it is shown as stopped as soon as no `codex.exe` process is found (within about 5 seconds), instead of waiting 30 minutes.
+- In the side panel, each tool's card is split into four sections in order: status, usage, recent tasks and settings. Recent tasks lists the latest 3: the first line of the prompt, the start time and the duration (or "working").
+- A running task in recent tasks has a spinner in front of it and an extra line of rough progress: for Codex, its latest progress message; for Antigravity, how many times it has responded.
+- Clicking a recent task opens the task log (任務紀錄) panel. For Codex it lists the full prompt, every progress message, the files it edited directly (files written by shell commands are not counted) and how many commands it ran. Antigravity's conversation format is not public, so only basic details and the `agy -r` command for resuming the conversation are shown.
+- Usage and model lists are not polled on a timer: they are queried once when the status bar opens, and usage is queried again when a task ends. While Codex is working, the latest usage it writes to its conversation log each turn is also read (agy does not store usage locally, so it is not updated while working). Once a usage reset time has passed, the display shows the usage as restored. Press ↻ to refresh if the numbers look out of date.
+- The top left of the side panel shows cli-panel's own version. When a newer version is on GitHub, an "Update to x.y.z" (更新到 x.y.z) button appears. It uses the current Claude to run `claude plugin marketplace update local-mods` and `claude plugin update cli-panel@local-mods` (running `git pull --ff-only` first if the plugin folder is a git folder). Afterwards, run `/reload-plugins` or start a new conversation to apply it.
+- Each card shows the tool's version. When a newer Codex is available, an "Update to x.y.z" button appears and updates it with `npm install -g @openai/codex@latest` (unavailable while Codex is working). Antigravity updates itself in the background, so only its version is shown. The latest versions are checked on npm when the status bar opens or ↻ is pressed.
+- Checking usage and status only reads files and never writes them. Only switching the model or reasoning effort in the side panel writes to `~/.codex/config.toml` or `~/.gemini/antigravity-cli/settings.json`, and the previous version is first backed up as a `.bak-cli-panel` file in the same folder.
+- Windows only for now: Antigravity detection and Codex usage queries depend on Windows paths and PowerShell.
+
+## Installation
+
+In Claude Code in a terminal, enter:
 
 ```
 /plugin install cli-panel --marketplace duke7788/cli-panel
 ```
 
-詢問 `Add marketplace?` 時輸入 `y`，接著選安裝範圍（第一個是使用者範圍），按 Enter。
+When asked `Add marketplace?`, type `y`, choose an install scope (the first one is user scope), and press Enter.
 
-從命令列安裝：
+From the command line:
 
 ```
 claude plugin install cli-panel --marketplace duke7788/cli-panel
 ```
 
-在 Claude 桌面版（不能用 `/plugin` 時）：按輸入框旁的 +，選 Plugins，用 Add marketplace 加入 `duke7788/cli-panel`，再按 Add plugin。
+In the Claude desktop app (where `/plugin` is not available): click the + next to the input box, choose Plugins, add `duke7788/cli-panel` with Add marketplace, then click Add plugin.
 
-## 選用：建議加到 CLAUDE.md 的規則
+## Optional: suggested rules for CLAUDE.md
 
-Claude 執行 `codex exec` 或 `agy -p` 時，cli-panel 的狀態列會自動出現。不過 Claude 預設不會主動把任務交給 Codex 或 Antigravity，需要先把下面的規則加到 `~/.claude/CLAUDE.md`（全部專案適用）或專案的 `CLAUDE.md`，Claude 才知道什麼時候交派、怎麼交派。只挑需要的段落加入也可以。
+The cli-panel status bar appears automatically when Claude runs `codex exec` or `agy -p`. However, Claude does not hand tasks to Codex or Antigravity on its own by default. Add the rules below to `~/.claude/CLAUDE.md` (for all projects) or to a project's `CLAUDE.md` so Claude knows when and how to hand tasks over. You can add only the sections you need.
 
 ```markdown
-### 任務交給 Codex／GPT 執行
+### Handing tasks to Codex / GPT
 
-* **觸發**：使用者說把任務交給 GPT 或 Codex 執行時，透過 Codex CLI（`codex exec`）請 Codex 執行。
-* **執行方式**：非 git 資料夾加 `--skip-git-repo-check`；要寫入檔案（例如圖片）時明確加上 `--sandbox workspace-write`，否則預設唯讀，Codex 存檔會被拒而反覆重試。目前 shell 找不到 `codex` 時，先重新載入 PATH。
-* **模型設定**：維持 `~/.codex/config.toml` 的預設模型、推理強度與速度等級，不自行加參數調低。
+* **Trigger**: When the user asks to hand a task to GPT or Codex, run it through the Codex CLI (`codex exec`).
+* **How to run**: Add `--skip-git-repo-check` outside a git folder. When files need to be written (images, for example), explicitly add `--sandbox workspace-write`; otherwise the default is read-only, Codex's writes are refused and it keeps retrying. If the current shell cannot find `codex`, reload PATH first.
+* **Model settings**: Keep the default model, reasoning effort and speed tier from `~/.codex/config.toml`; do not add flags that lower them.
 
-### 任務交給 Gemini／agy 執行
+### Handing tasks to Gemini / agy
 
-* **觸發**：使用者說把任務交給 Gemini 或 agy 時，透過 Antigravity CLI 無頭模式（`agy -p "<提示>"`）請 agy 執行。
-* **執行方式**：Windows 上 `agy` 安裝在 `%LOCALAPPDATA%\agy\bin`；目前 shell 找不到 `agy` 時，先重新載入 PATH。交給 agy 完整任務，讓它用自己的工具做完再讀回結果。任務常超過 2 分鐘，指令逾時要設長（例如 5 分鐘），並加 `--print-timeout 300s` 避免卡住。
-* **條款界線**：遵守 Antigravity 服務條款，不取用或轉用 agy 的登入憑證、不修改或繞過 agy，也不關掉它的工具、只把它當純模型逐輪呼叫；不加 `--dangerously-skip-permissions`。
-* **模型設定**：維持 agy 預設的模型與推理強度，不自行加 `--model`、`--effort` 參數調低。
+* **Trigger**: When the user asks to hand a task to Gemini or agy, run it through Antigravity CLI headless mode (`agy -p "<prompt>"`).
+* **How to run**: On Windows, `agy` is installed in `%LOCALAPPDATA%\agy\bin`; if the current shell cannot find `agy`, reload PATH first. Give agy the complete task, let it finish with its own tools, then read back the result. Tasks often take longer than 2 minutes, so set a long command timeout (for example 5 minutes) and add `--print-timeout 300s` to avoid hanging.
+* **Terms of service**: Follow the Antigravity terms of service. Do not take or reuse agy's login credentials, do not modify or bypass agy, and do not turn off its tools to call it turn by turn as a bare model; do not add `--dangerously-skip-permissions`.
+* **Model settings**: Keep agy's default model and reasoning effort; do not add `--model` or `--effort` flags that lower them.
 
-### 製圖（選用，依個人偏好調整）
+### Image generation (optional, adjust to taste)
 
-* **分工**：使用者要求製圖時，預設交給 Codex；指定 agy 或 Gemini 時交給 agy，指定 Codex 或 GPT 時交給 Codex。
-* **輸出位置**：在提示中指定位於目前工作資料夾內的輸出路徑。
-* **存檔權限**：Codex 要加 `--sandbox workspace-write`；agy 不需額外加權限參數。
+* **Division of work**: When the user asks for an image, hand it to Codex by default; hand it to agy when the user names agy or Gemini, and to Codex when the user names Codex or GPT.
+* **Output location**: Specify an output path inside the current working folder in the prompt.
+* **Write permission**: Codex needs `--sandbox workspace-write`; agy needs no extra permission flags.
 ```
 
-cli-panel 本身不需要寫進 CLAUDE.md：裝好後狀態列會在 Claude 執行 `codex exec` 或 `agy -p` 時自動出現，不用 Claude 另外操作。
+cli-panel itself does not need to be mentioned in CLAUDE.md: once installed, the status bar appears automatically whenever Claude runs `codex exec` or `agy -p`, with no extra action from Claude.
