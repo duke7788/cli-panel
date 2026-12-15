@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import type { AgySnapshot, CodexSnapshot } from '../types'
 import { 經過時間文字 } from './elapsed'
-import { Codex顯示名稱, 左側段落們, 拆解agy模型, 挑選agy標籤, 解析協調模型, 改寫頂層設定, 有新版, 解析agy紀錄, 解析agy對話標題, 解析agy額度, 找出交辦內容, 解析Codex額度回應, 解析紀錄尾段, 讀取頂層設定, 有Codex行程, AGY圖示資料, GPT圖示資料, 單一圖示圖 } from './register'
+import { Codex顯示名稱, 左側段落們, 拆解agy模型, 挑選agy標籤, 解析協調模型, 改寫頂層設定, 有新版, 解析agy紀錄, 解析agy對話標題, 解析agy額度, 找出交辦內容, 解析Codex額度回應, 解析紀錄尾段, 讀取頂層設定, 有Codex行程, 有agy行程, AGY圖示資料, GPT圖示資料, 單一圖示圖 } from './register'
 
 const 設定 = [
   'model = "gpt-6.2-sol"',
@@ -70,6 +70,15 @@ test('Codex 主程式還在不在：只認 codex.exe，常駐的 sandbox 服務�
   // 檔名大小寫不同也認得
   expect(有Codex行程('"Codex.exe","9001","Console","1","90,000 K"')).toBe(true)
   expect(有Codex行程('')).toBe(false)
+})
+
+test('agy 主程式還在不在：只認 agy.exe，其他名稱含 agy 的程式不算', async () => {
+  const 沒有agy = ['"System Idle Process","0","Services","0","8 K"', '"agy-helper.exe","3100","Console","1","2,000 K"', '"node.exe","5120","Console","1","48,000 K"'].join('\r\n')
+  expect(有agy行程(沒有agy)).toBe(false)
+  expect(有agy行程(沒有agy + '\r\n"agy.exe","7001","Console","1","80,000 K"')).toBe(true)
+  // 檔名大小寫不同也認得
+  expect(有agy行程('"AGY.exe","7001","Console","1","80,000 K"')).toBe(true)
+  expect(有agy行程('')).toBe(false)
 })
 
 test('agy 紀錄檔：Print mode 送出訊息才是任務，看得出結束與已跑多久，跨午夜也對', async () => {

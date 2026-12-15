@@ -1326,6 +1326,17 @@ async function 讀取agy標題($: EngineInterface): Promise<void> {
   }
 }
 
+// 上次查 agy 主程式還在不在的結果：和 Codex 一樣，工作中每秒輪詢時最多 5 秒問一次 tasklist
+let agy行程檢查: { 時間: number; 還在: boolean } | null = null
+
+// tasklist /FO CSV /NH 的輸出裡有沒有 agy 主程式 agy.exe
+export function 有agy行程(輸出: string): boolean {
+  for (const 行 of 輸出.split(/\r?\n/)) {
+    if (行.toLowerCase().startsWith('"agy.exe",')) return true
+  }
+  return false
+}
+
 // 紀錄檔名裡的本機時間：cli-20261208_164410.log
 function agy檔名時間(檔名: string): number | null {
   const 符合 = 檔名.match(/^cli-(\d{4})(\d\d)(\d\d)_(\d\d)(\d\d)(\d\d)/)
@@ -1401,6 +1412,30 @@ async function 檢查agy工作($: EngineInterface): Promise<void> {
       if (最新開始 === null || 開始 > 最新開始) {
         最新開始 = 開始
         回應次數 = 摘要.回應次數
+      }
+    }
+
+    // 紀錄說還在工作，但系統裡已經沒有 agy 主程式：任務被中途停止、來不及寫結束標記，直接算已停止，不用等 30 分鐘（和 Codex 相同）
+    // shortcut: 只支援 Windows（靠 tasklist），要支援 macOS／Linux 時改用 ps
+    if (工作中) {
+      if (agy行程檢查 === null || 現在 - agy行程檢查.時間 >= 5000) {
+        // 查不到行程清單就當成還在，維持原本只看紀錄檔的判斷
+        let 還在 = true
+        try {
+          const 結果 = await $.process.run(['tasklist', '/FO', 'CSV', '/NH'], { timeoutMs: 10000 })
+          if (結果.exitCode === 0 && 結果.stdout.trim()) 還在 = 有agy行程(結果.stdout)
+        } catch {
+          // tasklist 跑不起來，下次再問
+        }
+        agy行程檢查 = { 時間: 現在, 還在 }
+      }
+      if (!agy行程檢查.還在) {
+        工作中 = false
+        最新開始 = null
+        回應次數 = 0
+        for (const 任務 of 近期任務) {
+          if (任務.status === 'working') 任務.status = 'stopped'
+        }
       }
     }
 

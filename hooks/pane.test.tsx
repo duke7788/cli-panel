@@ -595,8 +595,14 @@ test('agy：讀紀錄檔判斷工作中，背景執行也看得到；agy usage �
     return { value: 額度紀錄 }
   })
   const agy指令: string[] = []
+  // 系統裡有沒有 agy 主程式 agy.exe：工作中時用它確認任務不是被中途停止
+  let 有agy主程式 = true
   on('process.run', (_, e) => {
     if (e.argv[0] === 'powershell.exe') return Codex額度回應(33)
+    if (e.argv[0] === 'tasklist') {
+      const 清單 = '"System Idle Process","0","Services","0","8 K"\r\n' + (有agy主程式 ? '"agy.exe","7001","Console","1","80,000 K"\r\n' : '')
+      return { value: { exitCode: 0, stdout: 清單, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
     agy指令.push(e.argv[1] ?? '')
     const 輸出 = e.argv[1] === 'models' ? agy模型輸出 : agy額度輸出
     return { value: { exitCode: 0, stdout: 輸出, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
@@ -632,6 +638,22 @@ test('agy：讀紀錄檔判斷工作中，背景執行也看得到；agy usage �
   任務修改時間 = 現在 + 1503
   await 時鐘.advance(1000)
   expect(await 看HUD文字()).toBe(工作中HUD)
+
+  // agy 被中途停止：紀錄檔沒有結束標記，但系統裡已經沒有 agy.exe → 幾秒內變回閒置，近期任務不再轉圈
+  有agy主程式 = false
+  await 時鐘.advance(6000)
+  await 時鐘.settle()
+  expect(await 看HUD文字()).not.toContain('Agy 工作中')
+  const 停止後面板 = await $.ui.mount({ ...面板, surface: 'desktop' })
+  const 停止後圖示 = JSON.stringify(await 停止後面板.findAll({ type: 'Svg' }))
+  await 停止後面板.unmount()
+  expect(停止後圖示).not.toContain('animateTransform')
+
+  // agy 主程式還在：照紀錄檔判斷為工作中
+  有agy主程式 = true
+  await 時鐘.advance(6000)
+  await 時鐘.settle()
+  expect(await 看HUD文字()).toContain('Agy 工作中')
 
   // 任務寫入結束訊息 → 下一次檢查變回閒置、記下上次工作時間，並重讀一次額度
   const 先前額度讀取 = agy指令.filter(項 => 項 === 'usage').length
