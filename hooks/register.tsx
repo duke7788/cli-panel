@@ -33,11 +33,12 @@ const 初始快照: CodexSnapshot = {
   recentTasks: [],
   version: '',
   latestVersion: '',
+  signedOut: false,
   error: null,
 }
 // 欄位變動時換 shape 標籤，舊版存下的值會被當成初始值
 const 快照 = atom({ plugin: 'cli-panel', key: 'snapshot' } as const, 初始快照, {
-  shape: 'snapshot-7',
+  shape: 'snapshot-8',
 })
 
 // 正在用 npm 更新 Codex
@@ -84,10 +85,11 @@ const 初始agy快照: AgySnapshot = {
   defaultModel: '',
   recentTasks: [],
   version: '',
+  signedOut: false,
   error: null,
 }
 // 欄位變動時換 shape 標籤，舊版存下的值會被當成初始值
-const agy快照 = atom({ plugin: 'cli-panel', key: 'agySnapshot' } as const, 初始agy快照, { shape: 'agy-11' })
+const agy快照 = atom({ plugin: 'cli-panel', key: 'agySnapshot' } as const, 初始agy快照, { shape: 'agy-12' })
 // 上次從官方說明頁抓到的決策／執行清單存在 $.store，開新對話或斷網時沿用
 const 協調清單存放鍵 = 'orchestratorModels'
 // ===== 輸入框上方橫列的 HUD：GPT 與 AGY 兩個 LOGO，外圈顯示額度 =====
@@ -230,7 +232,8 @@ export function Codex顯示名稱(代號: string): string {
 // HUD 左側文字：有安裝的每一家各一段，順序和圖示一樣；閒置時顯示模型與推理深度，工作中顯示經過時間
 // 種類決定這段前面畫哪一家的 LOGO；還沒讀到模型時主文字是空字串，只畫 LOGO
 // 工作中帶開始時間：經過的分:秒由 elapsed.tsx 在畫面那端自己每秒更新
-export type 左側段落 = { 種類: 'GPT' | 'AGY'; 主文字: string; 副文字: string; 工作中: boolean; 開始時間?: number | null }
+// 沒登入時主文字改成紅字「未登入」，副文字是登入指令（使用者選的：紅字取代模型名稱）
+export type 左側段落 = { 種類: 'GPT' | 'AGY'; 主文字: string; 副文字: string; 工作中: boolean; 開始時間?: number | null; 未登入?: boolean }
 
 export function 左側段落們(codex: CodexSnapshot, agy: AgySnapshot): 左側段落[] {
   const 段落: 左側段落[] = []
@@ -238,6 +241,8 @@ export function 左側段落們(codex: CodexSnapshot, agy: AgySnapshot): 左側�
   if (codex.isInstalled) {
     if (codex.isWorking) {
       段落.push({ 種類: 'GPT', 主文字: 中英('Codex 工作中', 'Codex working'), 副文字: '', 工作中: true, 開始時間: codex.startedAt })
+    } else if (codex.signedOut) {
+      段落.push({ 種類: 'GPT', 主文字: 中英('Codex 未登入', 'Codex not signed in'), 副文字: 中英('執行 codex login', 'Run codex login'), 工作中: false, 未登入: true })
     } else {
       // 快速模式開著時接在推理深度後面
       const 深度 = Codex顯示名稱(codex.effort)
@@ -248,6 +253,8 @@ export function 左側段落們(codex: CodexSnapshot, agy: AgySnapshot): 左側�
   if (agy.isInstalled) {
     if (agy.isWorking) {
       段落.push({ 種類: 'AGY', 主文字: 中英('Agy 工作中', 'Agy working'), 副文字: '', 工作中: true, 開始時間: agy.startedAt })
+    } else if (agy.signedOut) {
+      段落.push({ 種類: 'AGY', 主文字: 中英('Agy 未登入', 'Agy not signed in'), 副文字: 中英('執行 agy login', 'Run agy login'), 工作中: false, 未登入: true })
     } else {
       // 沒設定模型時用 agy 回報的實際模型；也沒問到時至少標示用的是官方預設
       const 目前 = 拆解agy模型(agy.model || agy.defaultModel)
@@ -475,15 +482,15 @@ const Codex額度查詢腳本 = [
   `$p.StandardInput.WriteLine('{"method":"initialized"}')`,
   `$p.StandardInput.WriteLine('{"id":2,"method":"account/rateLimits/read","params":{"excludeResetCreditDetails":true}}')`,
   '$p.StandardInput.Flush()',
-  // 讀到查詢的回應就關掉輸入，app-server 會自己結束
-  `while ($null -ne ($line = $p.StandardOutput.ReadLine())) { if ($line.StartsWith('{"id":2,')) { $line; break } }`,
+  // 讀到查詢的回應就關掉輸入，app-server 會自己結束；錯誤回應的 id 寫在最後（{"error":{…},"id":2}）
+  `while ($null -ne ($line = $p.StandardOutput.ReadLine())) { if ($line -match '^\\{"id":2,|,"id":2\\}$') { $line; break } }`,
   '$p.StandardInput.Close()',
   '',
 ].join('\r\n')
 
 // 把 account/rateLimits/read 的回應換成額度視窗；primary 與 secondary 都收：Plus 是 5 小時＋每週，Pro 只有每週
 export function 解析Codex額度回應(輸出: string): QuotaWindow[] {
-  const 回應行 = 輸出.split(/\r?\n/).find(行 => 行.startsWith('{"id":2,'))
+  const 回應行 = 輸出.split(/\r?\n/).find(行 => /^\{"id":2,|,"id":2\}$/.test(行))
   if (!回應行) throw new Error(中英('codex app-server 沒有回傳額度', 'codex app-server returned no usage'))
   const 回應 = JSON.parse(回應行)
   if (回應.error) throw new Error(`${中英('Codex 額度查詢失敗：', 'Codex usage query failed: ')}${回應.error.message ?? JSON.stringify(回應.error)}`)
@@ -501,6 +508,11 @@ export function 解析Codex額度回應(輸出: string): QuotaWindow[] {
   // 短週期排前面：5 小時在前、每週在後
   視窗.sort((a, b) => (a.windowMinutes ?? Infinity) - (b.windowMinutes ?? Infinity))
   return 視窗
+}
+
+// Codex 沒登入：額度查詢回「codex account authentication required…」，codex exec 印「Error: Not logged in. Run `codex login`…」（codex-cli 0.179.0 實測）
+export function 是Codex未登入(文字: string): boolean {
+  return 文字.includes('codex account authentication required') || 文字.includes('Error: Not logged in. Run `codex login`')
 }
 
 // ===== 讀取 Codex 狀態 =====
@@ -758,6 +770,8 @@ async function 輪詢($: EngineInterface, 完整: boolean, 查額度 = 完整): 
 
     // 額度：直接向官方查（約 2 秒）；查不到就沿用上次的，跳提示但不影響其他狀態
     let 查到額度: QuotaWindow[] | null = null
+    // 有沒有登入：查到額度就是有，官方回要登入就是沒有；其他錯誤（逾時、斷網）不知道，沿用上次
+    let 未登入: boolean | null = null
     if (查額度) {
       try {
         const 結果 = await $.process.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', '-'], {
@@ -765,8 +779,12 @@ async function 輪詢($: EngineInterface, 完整: boolean, 查額度 = 完整): 
           timeoutMs: 20000,
         })
         查到額度 = 解析Codex額度回應(結果.stdout)
+        未登入 = false
       } catch (錯誤) {
-        await $.ui.toast(`${中英('Codex 額度沒有更新：', 'Codex usage was not updated: ')}${錯誤 instanceof Error ? 錯誤.message : String(錯誤)}`)
+        const 訊息 = 錯誤 instanceof Error ? 錯誤.message : String(錯誤)
+        // 沒登入時卡片與狀態列會標示，不另外跳提示
+        if (是Codex未登入(訊息)) 未登入 = true
+        else await $.ui.toast(`${中英('Codex 額度沒有更新：', 'Codex usage was not updated: ')}${訊息}`)
       }
     }
 
@@ -806,6 +824,7 @@ async function 輪詢($: EngineInterface, 完整: boolean, 查額度 = 完整): 
       recentTasks: 近期任務,
       version: 安裝版本 ?? 舊.version,
       latestVersion: 最新版本 ?? 舊.latestVersion,
+      signedOut: 未登入 ?? 舊.signedOut,
       // 錯誤只在完整重讀時更新；平常只看紀錄檔的檢查不清掉它，訊息才看得到
       error: 完整 ? 讀取錯誤 : 舊.error,
     }
@@ -1086,9 +1105,18 @@ async function 讀取agy狀態($: EngineInterface): Promise<void> {
     )
 
     const 結果 = await $.process.run([執行檔, 'usage'], { timeoutMs: 30000 })
-    if (結果.exitCode !== 0) throw new Error(結果.stderr.trim() || `agy usage ${中英('結束代碼', 'exit code')} ${結果.exitCode}`)
-    const 額度 = 解析agy額度(結果.stdout)
-    if (!額度.length) throw new Error(中英('看不懂 agy usage 的輸出', 'Cannot parse the output of agy usage'))
+    const 額度 = 結果.exitCode === 0 ? 解析agy額度(結果.stdout) : []
+    if (!額度.length) {
+      // 查不到額度時問 agy 有沒有登入：agy login --status 已登入回 0、沒登入回 1（約 0.4 秒）
+      // agy -p 紀錄開頭的「not authenticated, trying silent auth」每次都有、接著就登入成功，不能拿來判斷
+      const 登入 = await $.process.run([執行檔, 'login', '--status'], { timeoutMs: 30000 })
+      if (登入.exitCode === 1) {
+        await update($, agy快照, 舊 => (舊.signedOut && 舊.error === null ? 舊 : { ...舊, signedOut: true, error: null }))
+        return
+      }
+      if (結果.exitCode !== 0) throw new Error(結果.stderr.trim() || `agy usage ${中英('結束代碼', 'exit code')} ${結果.exitCode}`)
+      throw new Error(中英('看不懂 agy usage 的輸出', 'Cannot parse the output of agy usage'))
+    }
 
     // 沒設定模型時問 agy 實際用哪個，推理深度選單才知道要列什麼；結果不影響額度顯示
     // 每次載入 mod 只問一次、不永久沿用：agy 更新後預設模型可能換了
@@ -1108,6 +1136,7 @@ async function 讀取agy狀態($: EngineInterface): Promise<void> {
       quotas: 額度,
       quotaUpdatedAt: 現在,
       defaultModel: 預設模型,
+      signedOut: false,
       error: null,
     }))
   } catch (錯誤) {
@@ -1253,7 +1282,9 @@ async function 寫入agy設定($: EngineInterface, 鍵: 'model' | 'planner' | 'e
 
 // 對話編號：「Print mode: conversation=<編號>, sending message」那一行的編號，用來對 agy conversations list 的標題
 // 回應次數：送出訊息後呼叫模型（generateContent）的次數，工作中顯示「已回應 N 次」當作大概進度
-export type agy紀錄摘要 = { 是任務: boolean; 已結束: boolean; 經過毫秒: number; 對話編號: string; 回應次數: number }
+// 登入失敗：agy -p 沒登入、又沒有終端機可以互動登入（Claude 交辦時就是這樣），或登入出錯、逾時、被中斷，沒送出訊息就結束
+// 字串取自 agy.exe 1.6.0 內的訊息，沒有實際登出測過
+export type agy紀錄摘要 = { 是任務: boolean; 已結束: boolean; 經過毫秒: number; 對話編號: string; 回應次數: number; 登入失敗: boolean }
 
 // 每行開頭是「I1208 11:13:05.155758」這種本機時間；只用時分秒與毫秒算任務已跑多久，不受時區影響
 function 行內時刻(行: string): number | null {
@@ -1270,7 +1301,9 @@ export function 解析agy紀錄(內容: string): agy紀錄摘要 {
   let 已結束 = false
   let 對話編號 = ''
   let 回應次數 = 0
+  let 登入失敗 = false
   for (const 行 of 內容.split('\n')) {
+    if (/Print mode: (not logged in and no controlling terminal|auth error|auth timed out|auth cancelled)/.test(行)) 登入失敗 = true
     if (是任務 && (行.includes('v1internal:streamGenerateContent') || 行.includes('v1internal:generateContent'))) 回應次數++
     const 時刻 = 行內時刻(行)
     if (時刻 !== null) 最後時刻 = 時刻
@@ -1280,13 +1313,14 @@ export function 解析agy紀錄(內容: string): agy紀錄摘要 {
       是任務 = true
       對話編號 = 行.match(/Print mode: conversation=([0-9a-f-]+)/)?.[1] ?? 對話編號
     }
-    if (行.includes('Language server shutting down')) 已結束 = true
+    // 實測偶爾在送出訊息前就有一行 shutting down（原因不明），送出訊息後的才算結束
+    if (是任務 && 行.includes('Language server shutting down')) 已結束 = true
   }
 
   let 經過毫秒 = 開始時刻 !== null && 最後時刻 !== null ? 最後時刻 - 開始時刻 : 0
   // 跨過午夜
   if (經過毫秒 < 0) 經過毫秒 += 24 * 60 * 60 * 1000
-  return { 是任務, 已結束, 經過毫秒, 對話編號, 回應次數 }
+  return { 是任務, 已結束, 經過毫秒, 對話編號, 回應次數, 登入失敗 }
 }
 
 // agy conversations list 每列：編號、大小、修改時間、狀態、標題；沒有標題的寫 (untitled)
@@ -1346,6 +1380,8 @@ function agy檔名時間(檔名: string): number | null {
 
 // 每個紀錄檔上次讀到的大小、修改時間與解析結果；大小與修改時間都沒變就不重讀
 const agy紀錄快取 = new Map<string, { 大小: number; 修改時間: number; 摘要: agy紀錄摘要 }>()
+// 已經跳過「沒登入而中止」提示的紀錄檔，每個只提示一次；重新載入 mod 時清空
+const agy已提示登入失敗 = new Set<string>()
 
 async function 檢查agy工作($: EngineInterface): Promise<void> {
   // 側邊面板關掉 Agy 時不讀
@@ -1364,6 +1400,9 @@ async function 檢查agy工作($: EngineInterface): Promise<void> {
     const 舊 = await read($, agy快照)
     const 近期任務: RecentTask[] = []
     let 往回看了 = 0
+    // 最新一次 agy -p 是不是因為沒登入而中止的紀錄檔
+    let 登入失敗檔: string | null = null
+    let 看過任務 = false
 
     // 檔名就是時間，由新到舊看
     const 紀錄檔們 = (await $.fs.list(資料夾)).filter(項 => 項.kind === 'file' && 項.name.startsWith('cli-') && 項.name.endsWith('.log'))
@@ -1385,7 +1424,10 @@ async function 檢查agy工作($: EngineInterface): Promise<void> {
         摘要 = 解析agy紀錄(await $.fs.read(路徑))
         agy紀錄快取.set(路徑, { 大小: 項.size, 修改時間: 項.mtimeMs, 摘要 })
       }
+      // 因沒登入而中止的 agy -p 沒送出訊息、不算任務；比它新的任務沒有、也比上次查到額度晚，才算現在沒登入
+      if (摘要.登入失敗 && 最近寫入 && !看過任務 && 登入失敗檔 === null && 項.mtimeMs > (舊.quotaUpdatedAt ?? 0)) 登入失敗檔 = 路徑
       if (!摘要.是任務) continue
+      看過任務 = true
 
       // 側邊面板的近期任務：開始時間用檔名的時間，不用修改時間往回推，工作中狀態才不會每秒變
       if (近期任務.length < 3) {
@@ -1456,8 +1498,14 @@ async function 檢查agy工作($: EngineInterface): Promise<void> {
       lastWorkAt: 最近任務 !== null ? Math.floor(最近任務 / 60000) * 60000 : 舊.lastWorkAt,
       quotas: 套用重置(舊.quotas, 現在, 額度 => ({ ...額度, remainingPercent: 100, resetsAt: null })),
       recentTasks: 近期任務,
+      // 只在看到登入失敗時標上；清掉要等下次查到額度（讀取agy狀態）
+      signedOut: 登入失敗檔 !== null || 舊.signedOut,
     }
     if (JSON.stringify(新) !== JSON.stringify(舊)) await update($, agy快照, () => 新)
+    if (登入失敗檔 !== null && !agy已提示登入失敗.has(登入失敗檔)) {
+      agy已提示登入失敗.add(登入失敗檔)
+      await $.ui.toast(中英('Agy 未登入，剛交辦的任務沒有執行。請在終端機執行 agy login', 'Agy is not signed in, so the task just sent did not run. Run agy login in a terminal'))
+    }
     // 任務剛結束：重讀額度；開始或結束時補讀近期任務的標題
     if (舊.isWorking && !工作中) void 讀取agy狀態($)
     if (舊.isWorking !== 工作中) void 讀取agy標題($)
@@ -1470,6 +1518,13 @@ async function 檢查agy工作($: EngineInterface): Promise<void> {
   } catch {
     // 紀錄檔讀不到不影響其他功能，下次再試
   }
+}
+
+// Claude 交辦的 codex exec 因沒登入而中止：標成未登入並跳提示
+async function 檢查Codex交辦結果($: EngineInterface, 輸出: string): Promise<void> {
+  if (!是Codex未登入(輸出)) return
+  await update($, 快照, 舊 => (舊.signedOut ? 舊 : { ...舊, signedOut: true }))
+  await $.ui.toast(中英('Codex 未登入，剛交辦的任務沒有執行。請在終端機執行 codex login', 'Codex is not signed in, so the task just sent did not run. Run codex login in a terminal'))
 }
 
 // ===== 橫列開關與定時檢查 =====
@@ -1729,15 +1784,20 @@ export const register: Register = on => {
   // agy -p／--print／--prompt 是無頭模式；agy usage、--prompt-interactive 不算
   const 是agy指令 = (指令: string) => /\bagy(\.exe)?\b.*\s(-p|--print|--prompt)(?![\w-])/.test(指令)
   // 兩者都會自動叫出狀態列；工作中與否由各自的紀錄檔判斷，背景執行也看得到。側邊面板關掉的那一家不叫出
+  // codex exec 沒登入時馬上印 Not logged in 就結束、不留對話紀錄，只能從指令輸出看出來（背景執行的看不到，要等查額度）
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     const 開關 = await read($, 啟用)
     if ((開關.codex && 是Codex指令(e.command)) || (開關.agy && 是agy指令(e.command))) await 切換橫列($, true)
-    return next(e)
+    const 結果 = await next(e)
+    if (開關.codex && 是Codex指令(e.command)) await 檢查Codex交辦結果($, JSON.stringify(結果))
+    return 結果
   })
   on('tool.call', { tool: 'PowerShell' }, async ($, e, next) => {
     const 開關 = await read($, 啟用)
     if ((開關.codex && 是Codex指令(e.command)) || (開關.agy && 是agy指令(e.command))) await 切換橫列($, true)
-    return next(e)
+    const 結果 = await next(e)
+    if (開關.codex && 是Codex指令(e.command)) await 檢查Codex交辦結果($, JSON.stringify(結果))
+    return 結果
   })
 
   on('command.run', { command: 'cli-panel' }, async $ => {
@@ -1807,7 +1867,7 @@ export const register: Register = on => {
                 // 和設計稿一致：模型名稱一般顏色，推理深度暗色，字級小一號
                 <Text size="footnote" wrap="truncate">
                   {段.工作中 ? <Text color={每週色}>● </Text> : ''}
-                  {段.主文字}
+                  {段.未登入 ? <Text color="red">{段.主文字}</Text> : 段.主文字}
                   {段.副文字 ? <Text dimColor>{` ${段.副文字}`}</Text> : ''}
                 </Text>
               )}
@@ -2006,9 +2066,15 @@ export const register: Register = on => {
     // 每區一個小標題，標題右邊放這一區的補充資訊（更新時間、版本）
     const Codex卡片 = (
       <Box key="codex-card" flexDirection="column" gap="xl" borderStyle="round" padding="md">
-        <Box key="codex-head" flexDirection="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap="sm">
-          {卡片標題('Codex', GPT圖示資料(狀態), 狀態說明, Codex開始時間)}
-          {開關選單('codex')}
+        {/* 沒登入的提示緊貼在標題列下方（使用者選的位置），和下面各區保持原本的大間距 */}
+        <Box key="codex-head-area" flexDirection="column" gap="xs">
+          <Box key="codex-head" flexDirection="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap="sm">
+            {卡片標題('Codex', GPT圖示資料(狀態), 狀態說明, Codex開始時間)}
+            {開關選單('codex')}
+          </Box>
+          {狀態.signedOut && (
+            <Text color="red">{中英('未登入：在終端機執行 codex login，完成後按 ↻ 重新整理', 'Not signed in: run codex login in a terminal, then press ↻ Refresh')}</Text>
+          )}
         </Box>
 
         {/* Plus 有 5 小時與每週兩條，Pro 只有每週一條；顏色和 HUD 圓環一致；重置時間併在長條右邊的數值裡 */}
@@ -2217,9 +2283,14 @@ export const register: Register = on => {
     // 排法和 Codex 卡片相同：狀態（使用開關靠右）→ 額度 → 近期任務 → 設定
     const agy卡片 = (
       <Box key="agy-card" flexDirection="column" gap="xl" borderStyle="round" padding="md">
-        <Box key="agy-head" flexDirection="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap="sm">
-          {卡片標題('Antigravity', AGY圖示資料(agy), agy狀態說明, agy開始時間)}
-          {開關選單('agy')}
+        <Box key="agy-head-area" flexDirection="column" gap="xs">
+          <Box key="agy-head" flexDirection="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap="sm">
+            {卡片標題('Antigravity', AGY圖示資料(agy), agy狀態說明, agy開始時間)}
+            {開關選單('agy')}
+          </Box>
+          {agy.signedOut && (
+            <Text color="red">{中英('未登入：在終端機執行 agy login，完成後按 ↻ 重新整理', 'Not signed in: run agy login in a terminal, then press ↻ Refresh')}</Text>
+          )}
         </Box>
 
         {/* Gemini 額度畫長條，重置時間併在數值裡；Claude／GPT 每組一行文字接在下面 */}

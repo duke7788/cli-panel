@@ -34,6 +34,8 @@ export type CodexSnapshot = {
   version: string
   // npm 上的最新版本；打開狀態列、按重新整理時查，查不到是空字串
   latestVersion: string
+  // 沒登入：查額度時官方回要登入，或 Claude 交辦的 codex exec 回 Not logged in；下次查到額度才清掉
+  signedOut: boolean
   error: string | null
 }
 
@@ -67,6 +69,8 @@ export type AgySnapshot = {
   recentTasks: RecentTask[]
   // agy --version 的版本；agy 會自己在背景更新，面板只顯示
   version: string
+  // 沒登入：查不到額度時 agy login --status 說沒登入，或 agy -p 因沒登入而中止；下次查到額度才清掉
+  signedOut: boolean
   error: string | null
 }
 

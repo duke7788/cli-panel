@@ -666,6 +666,81 @@ test('agy：讀紀錄檔判斷工作中，背景執行也看得到；agy usage �
   expect(agy指令.filter(項 => 項 === 'usage').length).toBe(先前額度讀取 + 1)
 })
 
+test('沒登入：狀態列紅字標示、面板標題下方寫登入方法；codex exec 沒登入跳提示；登入後重新整理就清掉', async ($, on) => {
+  on('command.register', () => ({ value: { command: 'cli-panel' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('env.get', (_, e) => {
+    if (e.name === 'USERPROFILE') return { value: 'C:\\Users\\t' }
+    if (e.name === 'LOCALAPPDATA') return { value: 'C:\\Users\\t\\AppData\\Local' }
+    return { value: undefined }
+  })
+  const 時鐘 = mock.clock(on, { now: 現在 })
+  on('fs.exists', () => ({ value: true }))
+  on('fs.list', () => ({ value: [] as FsEntry[] }))
+  on('fs.read', (_, e) => {
+    if (e.path.endsWith('models_cache.json')) return { value: '{"models":[]}' }
+    if (e.path.endsWith('settings.json')) return { value: '{}' }
+    return { value: '' }
+  })
+  on('http.fetch', () => ({ value: { status: 404, ok: false, headers: {}, text: '' } }))
+  const 提示紀錄: string[] = []
+  on('ui.toast', (_, e) => {
+    提示紀錄.push(String((e as { text?: string }).text ?? JSON.stringify(e)))
+    return { value: undefined }
+  })
+  // 一開始兩家都沒登入；登入後改成查得到額度
+  let 已登入 = false
+  const agy指令紀錄: string[][] = []
+  on('process.run', (_, e) => {
+    const 回應 = (exitCode: number, stdout: string, stderr = '') => ({ value: { exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false } })
+    if (e.argv[0] === 'powershell.exe') {
+      // codex-cli 0.179.0 實測：沒登入時錯誤回應的 id 寫在最後
+      if (!已登入) return 回應(0, '{"id":1,"result":{}}\r\n{"error":{"code":-32600,"message":"codex account authentication required to read rate limits"},"id":2}\r\n')
+      return Codex額度回應(33)
+    }
+    if (e.argv[0] === 'tasklist') return 行程清單回應(false)
+    agy指令紀錄.push([...e.argv])
+    if (e.argv[1] === 'usage') return 已登入 ? 回應(0, agy額度輸出) : 回應(1, '', 'not signed in; run `agy login` to sign in first')
+    if (e.argv[1] === 'login') return 回應(已登入 ? 0 : 1, 已登入 ? 'Signed in as t@example.com (Google OAuth).' : '')
+    if (e.argv[1] === 'models') return 回應(0, agy模型輸出)
+    return 回應(0, '')
+  })
+  on('tool.call', () => ({ result: { stdout: 'Reading additional input from stdin. Close stdin to start the turn.\nError: Not logged in. Run `codex login` or set CODEX_API_KEY.', stderr: '', exitCode: 1 } }))
+
+  mock.store(on, { language: 'zh' })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.command.run({ command: 'cli-panel', args: '' } as never)
+  await 時鐘.settle()
+
+  const 屬性 = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 6, bodyColumns: 80, scroll: { offset: 0, bodyRows: 6 }, view: {} }
+  const 橫列 = await $.ui.mount({ plugin: 'cli-panel', component: 'AbovePrompt', surface: 'desktop', props: 屬性 })
+  expect(await 橫列.find({ type: 'Text', text: 'Codex 未登入' })).toBeDefined()
+  expect(await 橫列.find({ type: 'Text', text: 'Agy 未登入' })).toBeDefined()
+  await 橫列.unmount()
+  const ui = await $.ui.mount({ ...面板, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /未登入：在終端機執行 codex login/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /未登入：在終端機執行 agy login/ })).toBeDefined()
+  // 沒登入不算讀取失敗，也不跳「額度沒有更新」
+  expect(await ui.find({ type: 'Text', text: /讀取失敗/ })).toBeUndefined()
+  await ui.unmount()
+  expect(agy指令紀錄.some(指令 => 指令[1] === 'login' && 指令[2] === '--status')).toBe(true)
+  expect(提示紀錄.some(提示 => 提示.includes('額度沒有更新'))).toBe(false)
+
+  // Claude 交辦的 codex exec 因沒登入而中止：跳提示
+  await $.tool.call({ tool: 'PowerShell', command: 'codex exec --skip-git-repo-check "整理報表"' })
+  expect(提示紀錄.some(提示 => 提示.includes('Codex 未登入，剛交辦的任務沒有執行'))).toBe(true)
+
+  // 登入後按重新整理：查到額度，未登入的標示就清掉
+  已登入 = true
+  const 重整列 = await $.ui.mount({ plugin: 'cli-panel', component: 'AbovePrompt', surface: 'desktop', props: 屬性 })
+  await 重整列.press({ key: 'cli-refresh' })
+  await 時鐘.settle()
+  await 重整列.unmount()
+  const 登入後 = await $.ui.mount({ plugin: 'cli-panel', component: 'AbovePrompt', surface: 'desktop', props: 屬性 })
+  expect(await 登入後.find({ type: 'Text', text: /未登入/ })).toBeUndefined()
+  await 登入後.unmount()
+})
+
 test('執行 agy -p 時自動顯示狀態列', async ($, on) => {
   on('command.register', () => ({ value: { command: 'cli-panel' } }))
   // 開場偵測到 Codex 與 agy 都有裝，HUD 才會畫圖示

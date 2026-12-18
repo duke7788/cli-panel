@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import type { AgySnapshot, CodexSnapshot } from '../types'
 import { 經過時間文字 } from './elapsed'
-import { Codex顯示名稱, 左側段落們, 拆解agy模型, 挑選agy標籤, 解析協調模型, 改寫頂層設定, 有新版, 解析agy紀錄, 解析agy對話標題, 解析agy額度, 找出交辦內容, 解析Codex額度回應, 解析紀錄尾段, 讀取頂層設定, 有Codex行程, 有agy行程, AGY圖示資料, GPT圖示資料, 單一圖示圖 } from './register'
+import { Codex顯示名稱, 左側段落們, 拆解agy模型, 挑選agy標籤, 解析協調模型, 改寫頂層設定, 有新版, 解析agy紀錄, 解析agy對話標題, 解析agy額度, 找出交辦內容, 解析Codex額度回應, 解析紀錄尾段, 讀取頂層設定, 有Codex行程, 有agy行程, 是Codex未登入, AGY圖示資料, GPT圖示資料, 單一圖示圖 } from './register'
 
 const 設定 = [
   'model = "gpt-6.2-sol"',
@@ -90,7 +90,7 @@ test('agy 紀錄檔：Print mode 送出訊息才是任務，看得出結束與�
     'I1208 11:14:40.231177       1 manager.go:1034] CLI store manager shutting down',
   ].join('\n')
   // 11:13:05.155 到 11:14:40.231：精確到毫秒
-  expect(解析agy紀錄(任務)).toEqual({ 是任務: true, 已結束: false, 經過毫秒: 95076, 對話編號: '4900985b', 回應次數: 0 })
+  expect(解析agy紀錄(任務)).toEqual({ 是任務: true, 已結束: false, 經過毫秒: 95076, 對話編號: '4900985b', 回應次數: 0, 登入失敗: false })
   expect(解析agy紀錄(任務 + '\nI1208 11:14:40.236935    6737 server.go:5144] Language server shutting down').已結束).toBe(true)
 
   // agy usage 的紀錄沒有 Print mode，不算任務
@@ -100,8 +100,31 @@ test('agy 紀錄檔：Print mode 送出訊息才是任務，看得出結束與�
   const 斜線指令 = 'I1209 12:30:19.761833  1 printmode.go:209] Print mode: starting (promptLength=6)\nI1209 12:30:22.420540  1 printmode.go:349] Print mode: running slash command /model'
   expect(解析agy紀錄(斜線指令).是任務).toBe(false)
 
+  // 實測偶爾在送出訊息前就寫一次 shutting down（原因不明），不能當成結束
+  const 送出前關閉 = [
+    'I1218 15:37:39.384203       1 printmode.go:221] Print mode: starting (promptLength=3656, model="", conversationID="")',
+    'I1218 15:37:39.393327       1 printmode.go:430] Print mode: not authenticated, trying silent auth',
+    'I1218 15:37:41.423045    1318 server.go:6560] Language server shutting down',
+    'I1218 15:37:41.413492       1 session.go:221] Print mode: conversation=a0059a44-7a0e-4f2c-a983-24c67a919ce0, sending message',
+    'I1218 15:37:45.000000     306 http_helpers.go:844] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse',
+    'I1218 15:38:10.000000     306 http_helpers.go:844] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse',
+  ].join('\n')
+  expect(解析agy紀錄(送出前關閉)).toEqual({ 是任務: true, 已結束: false, 經過毫秒: 30616, 對話編號: 'a0059a44-7a0e-4f2c-a983-24c67a919ce0', 回應次數: 2, 登入失敗: false })
+  expect(解析agy紀錄(送出前關閉 + '\nI1218 15:44:28.991462    5786 server.go:6560] Language server shutting down').已結束).toBe(true)
+
   const 跨午夜 = 'I1208 23:59:00.000000  1 printmode.go:209] Print mode: starting\nI1209 00:01:30.000000  9 server.go:1] x'
   expect(解析agy紀錄(跨午夜).經過毫秒).toBe(150000)
+
+  // 每次 -p 開頭的 not authenticated 接著就登入成功，是正常流程，不算登入失敗（上面的送出前關閉樣本也有這行）
+  expect(解析agy紀錄(送出前關閉).登入失敗).toBe(false)
+  // 沒登入又沒有終端機可以互動登入：沒送出訊息，不算任務，但看得出登入失敗
+  const 沒登入 = [
+    'I1218 16:00:00.000000       1 printmode.go:221] Print mode: starting (promptLength=20, model="", conversationID="")',
+    'I1218 16:00:00.010000       1 printmode.go:430] Print mode: not authenticated, trying silent auth',
+    'I1218 16:00:00.020000       1 printmode.go:440] Print mode: silent auth failed',
+    'E1218 16:00:00.030000       1 printmode.go:450] Print mode: not logged in and no controlling terminal; cannot complete interactive login',
+  ].join('\n')
+  expect(解析agy紀錄(沒登入)).toMatchObject({ 是任務: false, 登入失敗: true })
 })
 
 test('Codex 額度查詢回應：Plus 的 5 小時與每週都讀出來，短週期排前面；錯誤回應要報錯', async () => {
@@ -119,6 +142,20 @@ test('Codex 額度查詢回應：Plus 的 5 小時與每週都讀出來，短週
 
   expect(() => 解析Codex額度回應('{"id":2,"error":{"message":"not logged in"}}')).toThrow('not logged in')
   expect(() => 解析Codex額度回應('')).toThrow('沒有回傳額度')
+
+  // 沒登入時 app-server 的錯誤回應把 id 寫在最後（codex-cli 0.179.0 實測），要認得出來，不能等到逾時
+  const 沒登入 = '{"id":1,"result":{}}\r\n{"error":{"code":-32600,"message":"codex account authentication required to read rate limits"},"id":2}'
+  let 錯誤訊息 = ''
+  try {
+    解析Codex額度回應(沒登入)
+  } catch (錯誤) {
+    錯誤訊息 = 錯誤 instanceof Error ? 錯誤.message : String(錯誤)
+  }
+  expect(是Codex未登入(錯誤訊息)).toBe(true)
+  // codex exec 沒登入時的輸出；一般錯誤或回覆裡提到 login 不算
+  expect(是Codex未登入('Reading additional input from stdin. Close stdin to start the turn.\nError: Not logged in. Run `codex login` or set CODEX_API_KEY.')).toBe(true)
+  expect(是Codex未登入('Codex 額度查詢失敗：rate limited')).toBe(false)
+  expect(是Codex未登入('已完成，請記得執行 codex login 前先確認帳號')).toBe(false)
 })
 
 test('解析 agy usage：中文標籤、1970 的重置時間當成尚未使用、略過看不懂的列', async () => {
@@ -148,6 +185,7 @@ const Codex基本: CodexSnapshot = {
   recentTasks: [],
   version: '',
   latestVersion: '',
+  signedOut: false,
   error: null,
 }
 const agy基本: AgySnapshot = {
@@ -168,6 +206,7 @@ const agy基本: AgySnapshot = {
   defaultModel: '',
   recentTasks: [],
   version: '',
+  signedOut: false,
   error: null,
 }
 const 五小時黃 = 'stroke="#EF9F27"'
@@ -240,6 +279,12 @@ test('HUD 左側：兩家各自判斷，閒置顯示模型，工作中顯示經�
   // 沒裝 Codex、agy 沒設定模型：用 agy 回報的實際模型
   expect(左側段落們({ ...Codex基本, isInstalled: false }, { ...agy基本, defaultModel: 'Orchestrator (Neon)' })).toEqual([
     { 種類: 'AGY', 主文字: 'Orchestrator (Neon)', 副文字: '', 工作中: false },
+  ])
+
+  // 沒登入：紅字「未登入」取代模型名稱，副文字是登入指令
+  expect(左側段落們({ ...Codex基本, signedOut: true }, { ...agy有模型, signedOut: true })).toEqual([
+    { 種類: 'GPT', 主文字: 'Codex 未登入', 副文字: '執行 codex login', 工作中: false, 未登入: true },
+    { 種類: 'AGY', 主文字: 'Agy 未登入', 副文字: '執行 agy login', 工作中: false, 未登入: true },
   ])
 
   // agy 沒設定模型、也沒問到實際模型：標示為官方預設，不留空白
